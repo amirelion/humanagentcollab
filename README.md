@@ -61,7 +61,7 @@ Claude uses HAC by itself when it has options for you to choose from. These comm
 | `/hac text minimal`, `standard` or `full` | Sets how much text the cards show |
 | `/hac tone 1` to `5` | Sets how playful the questions are, from plain to comedy |
 
-The [guide](docs/guide.md) covers the controls, the record, making your own look, and using HAC when you write from a phone.
+The [guide](docs/guide.md) covers the controls, [the settings](docs/guide.md#settings) (tone included), the record, making your own look, and using HAC when you write from a phone.
 
 ## What it stores, and where
 

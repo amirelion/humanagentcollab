@@ -17,6 +17,23 @@ The details behind the [README](../README.md).
 - **dial**: one level on a gauge. On the desktop app turn it: drag the knob, click along the arc, or take the colored face and turn it; − and ＋ work too. Elsewhere press a stop.
 - **map2x2**: a point between two trade-offs. On the desktop app drag the point, or press anywhere on the map; elsewhere press a cell.
 
+## Settings
+
+`/hac settings` opens the Settings tab of the panel. A setting is saved as soon as you press it, and it holds for every session and project on your computer. Settings change how HAC asks you, never what Claude is allowed to do: they give Claude no extra permissions. No setting makes HAC choose in advance when Claude marks a decision as hard to undo.
+
+| Setting | Choices (default first) | What it changes |
+|---|---|---|
+| HAC | On, Off | Off puts Claude back to plain questions: HAC's tools are hidden and Claude's own question box shows as usual. Nothing new is recorded, and the record you have is kept. Same as `/hac off` and `/hac on`. |
+| Take over Claude's built-in questions | On, Off | On: when Claude uses its own question box for a choice between options, HAC draws it as cards. Off: you see Claude Code's own box. HAC records the answer to such a question either way. |
+| Where questions appear | Side panel, In the chat, Both | Where a question is drawn: in the HAC panel beside the chat, under Claude's message in the conversation, or in both places. |
+| Text | Standard, Minimal, Full | How much each option says before you open it. Minimal: the icon, the label and the badges, with a More button for the rest. Standard: also a one-line summary and the effort, cost and risk meters. Full: also Claude's full reasoning for each option. Same as `/hac text minimal`, `standard` or `full`. |
+| Tone | 3, from 1 to 5 | How Claude words the title and the question. 1, To the point: no jokes. 2, Dry: at most a wry word. 3, Light: friendly, with a little warmth. 4, Playful: a light touch of humor. 5, Full comedy: a joke in the title or the question is welcome. Same as `/hac tone 1` to `5`. |
+| Learn my patterns | On, Off | On: HAC counts how you decide, such as how often you follow Claude's pick or take the lowest-risk option, and where you usually set a slider. After 8 decisions, a card can mark "your usual way" when it differs from Claude's pick, and Claude gets a short summary of these habits. It is told to use the summary to order the options and set defaults, never to skip asking. Off: nothing is counted, nothing is marked and no summary is sent. |
+
+Tone is only for the wording of the title and the question. At every level, even 5, Claude is told to keep the option names, summaries, meters, its pick and the one-way warning plain and accurate, and never to leave out or soften a risky option.
+
+Two more settings live elsewhere: the colors are on the Looks tab (see [Looks](#looks)), and `/hac phone auto`, `on` or `off` decides when questions go to Claude's standard box instead (see [On the phone](#on-the-phone-and-when-the-panel-is-away)).
+
 ## Looks
 
 The **Looks** tab (`/hac looks`) has the looks: Light, Dark and Colorful (the default), then any look of your own. A look sets the colors of the cards and badges; the page behind them follows the app. The one you pick stays for every session.
