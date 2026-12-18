@@ -8,7 +8,7 @@ HumanAgentCollab is an add-on (a "mod") for Claude Code. When Claude needs a dec
 
 **See it in a one-minute demo:**
 
-<a href="https://github.com/amirelion/humanagentcollab/releases/download/hac--v0.2.0/hac-demo.mp4"><img src="docs/images/hac-demo-poster.jpg" alt="Play the demo video: HumanAgentCollab, open source for Claude Code. Did you decide, or did you just say yes?" width="640"></a>
+<a href="https://www.youtube.com/watch?v=wRXcF64Xnyw"><img src="docs/images/hac-demo-poster.jpg" alt="Play the demo video on YouTube: HumanAgentCollab, open source for Claude Code. Did you decide, or did you just say yes?" width="640"></a>
 
 ## What it does
 
