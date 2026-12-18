@@ -1,0 +1,45 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  # Weekly, to catch a Claude Code release that breaks HAC before users do.
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        # The oldest Claude Code HAC supports (plugin.json engines) and the newest.
+        claude: ['2.1.339', 'latest']
+    name: test (${{ matrix.os }}, Claude Code ${{ matrix.claude }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code@${{ matrix.claude }}
+      - run: claude --version
+      - run: claude plugin validate .
+      - run: claude plugin test .
+      # The engine writes its typings while it loads the mod; check types where they are there.
+      - name: Type check
+        shell: bash
+        run: |
+          if [ -f .claude-plugin/types/claude-code/index.d.ts ]; then
+            npx -y -p typescript@5.9 tsc -p .
+          else
+            echo "No engine typings written; skipping the type check."
+          fi

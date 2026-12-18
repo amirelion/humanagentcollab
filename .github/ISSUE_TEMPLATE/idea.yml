@@ -1,0 +1,10 @@
+name: Suggest an idea
+description: A new control, or a better way to ask
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like, and when would you use it?
+      description: An example of a real decision helps. Issues are public, so leave out anything private.
+    validations:
+      required: true

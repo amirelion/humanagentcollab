@@ -1,0 +1,19 @@
+{
+  "name": "hac",
+  "displayName": "HumanAgentCollab",
+  "version": "0.2.0",
+  "description": "Shows Claude's questions as visual controls, sends the answer back, and keeps a record of every decision.",
+  "author": {
+    "name": "Amir Elion",
+    "url": "https://github.com/amirelion"
+  },
+  "homepage": "https://github.com/amirelion/humanagentcollab",
+  "repository": "https://github.com/amirelion/humanagentcollab",
+  "license": "MIT",
+  "keywords": ["human-in-the-loop", "decisions", "ai-agents", "ux", "mod"],
+  "icon": "./.claude-plugin/icon.png",
+  "types": "./types/index.d.ts",
+  "engines": {
+    "claude-code": ">=2.1.339"
+  }
+}

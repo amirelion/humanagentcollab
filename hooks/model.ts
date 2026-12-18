@@ -1,0 +1,757 @@
+import type {
+  Answer,
+  By,
+  Decision,
+  Door,
+  Entry,
+  Json,
+  Level,
+  Option,
+  Patterns,
+  Request,
+} from '../types'
+
+// What a kind of control asks the person for. A new control either reuses one
+// of these shapes or adds one here; everything below keys off the shape, so
+// the model never names a control.
+export type Shape = 'options' | 'items' | 'range' | 'point'
+
+export const SHAPES: Readonly<Record<string, Shape>> = {
+  cards: 'options',
+  switches: 'items',
+  slider: 'range',
+  dial: 'range',
+  map2x2: 'point',
+}
+
+export const PALETTE = ['#1D9E75', '#7F77DD', '#D85A30', '#378ADD', '#D4537E', '#BA7517']
+export const MAX_ENTRIES = 300
+export const FULL_ENTRIES = 100
+const MAX_DECISIONS = 12
+const MAX_OPTIONS = 12
+
+export const NO_PATTERNS: Patterns = {
+  asked: 0,
+  picks: 0,
+  followedPick: 0,
+  effortSeen: 0,
+  lowerEffort: 0,
+  riskSeen: 0,
+  lowerRisk: 0,
+  sliders: {},
+}
+
+type Loose = Record<string, unknown>
+
+const isObject = (v: unknown): v is Loose => v !== null && typeof v === 'object' && !Array.isArray(v)
+const text = (v: unknown, max: number): string | undefined => {
+  const s = typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : ''
+
+  return s === '' ? undefined : s.slice(0, max)
+}
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+const num = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+
+export function shapeOf(d: Decision): Shape {
+  return SHAPES[d.kind] ?? 'options'
+}
+
+// An id that is free in `taken`: the one supplied when it is usable, else the
+// next `<prefix><n>`.
+function freshId(supplied: unknown, prefix: string, index: number, taken: Set<string>): string {
+  const wanted = typeof supplied === 'string' && /^[\w-]{1,40}$/.test(supplied) ? supplied : ''
+  let id = wanted || `${prefix}${index + 1}`
+  for (let n = 2; taken.has(id); n++) id = `${wanted || `${prefix}${index + 1}`}-${n}`
+  taken.add(id)
+
+  return id
+}
+
+function level(v: unknown): Level | undefined {
+  const n = num(v)
+
+  return n === undefined ? undefined : (clamp(Math.round(n), 1, 5) as Level)
+}
+
+function option(raw: unknown, index: number, taken: Set<string>): Option | string {
+  const from = typeof raw === 'string' ? { label: raw } : raw
+  if (!isObject(from)) return 'must be an object with a label'
+  const label = text(from.label, 80)
+  if (label === undefined) return 'needs a label'
+
+  const out: Option = { id: freshId(from.id, 'o', index, taken), label }
+  const icon = text(from.icon, 32)
+  const color = text(from.color, 9)
+  const summary = text(from.summary, 200)
+  const detail = text(from.detail, 2000)
+  if (icon !== undefined) out.icon = icon
+  if (color !== undefined && /^#[0-9a-fA-F]{6}$/.test(color)) out.color = color
+  if (summary !== undefined) out.summary = summary
+  if (detail !== undefined) out.detail = detail
+  if (from.risky === true) out.risky = true
+
+  if (isObject(from.meters)) {
+    const meters: NonNullable<Option['meters']> = {}
+    for (const key of ['effort', 'cost', 'risk'] as const) {
+      const value = level(from.meters[key])
+      if (value !== undefined) meters[key] = value
+    }
+    if (Object.keys(meters).length > 0) out.meters = meters
+  }
+
+  return out
+}
+
+// A value Claude named (a recommendation, a default) as the control stores
+// it, or undefined when it names nothing the decision has.
+function coerce(d: Decision, raw: unknown): Json | undefined {
+  switch (shapeOf(d)) {
+    case 'options': {
+      const find = (v: unknown): string | undefined => {
+        const wanted = text(v, 80)?.toLowerCase()
+
+        return (
+          d.options?.find(o => o.id === v)?.id ??
+          d.options?.find(o => o.label.toLowerCase() === wanted)?.id
+        )
+      }
+      if (d.multi === true) {
+        const ids = (Array.isArray(raw) ? raw : [raw]).map(find).filter(id => id !== undefined)
+
+        return ids.length > 0 ? [...new Set(ids)] : undefined
+      }
+
+      return find(Array.isArray(raw) ? raw[0] : raw)
+    }
+    case 'items': {
+      if (!isObject(raw)) return undefined
+      const out: Record<string, boolean> = {}
+      for (const item of d.items ?? []) {
+        const v = raw[item.id] ?? raw[item.label]
+        if (typeof v === 'boolean') out[item.id] = v
+      }
+
+      return Object.keys(out).length > 0 ? out : undefined
+    }
+    case 'range': {
+      const n = num(raw)
+
+      return n === undefined ? undefined : snap(d, n)
+    }
+    case 'point': {
+      if (!isObject(raw)) return undefined
+      const x = num(raw.x)
+      const y = num(raw.y)
+
+      return x === undefined || y === undefined ? undefined : { x: snap(d, x), y: snap(d, y) }
+    }
+  }
+}
+
+// The nearest value on the decision's steps, inside its ends.
+export function snap(d: Decision, n: number): number {
+  const min = d.min ?? 0
+  const max = d.max ?? 100
+  const step = d.step ?? 1
+  const stepped = min + Math.round((clamp(n, min, max) - min) / step) * step
+
+  return Number(clamp(stepped, min, max).toFixed(6))
+}
+
+function decision(raw: unknown, index: number, taken: Set<string>): Decision | string {
+  if (!isObject(raw)) return 'must be an object'
+  const prompt = text(raw.prompt, 300)
+  if (prompt === undefined) return '.prompt is required: the question, in a few words'
+
+  const asked = text(raw.kind, 40)
+  const hasOptions = Array.isArray(raw.options) && raw.options.length > 0
+  const hasItems = Array.isArray(raw.items) && raw.items.length > 0
+  const hasRange = num(raw.min) !== undefined || num(raw.max) !== undefined
+  const kind =
+    asked !== undefined && SHAPES[asked] !== undefined
+      ? asked
+      : hasOptions
+        ? 'cards'
+        : asked !== undefined
+          ? undefined
+          : hasItems
+            ? 'switches'
+            : hasRange
+              ? 'slider'
+              : undefined
+  if (kind === undefined) {
+    return `.kind ${asked === undefined ? 'is missing' : `"${asked}" is not known`} and there are no options to draw as cards; use one of: ${Object.keys(SHAPES).join(', ')}`
+  }
+
+  const d: Decision = {
+    id: freshId(raw.id, 'd', index, taken),
+    kind,
+    prompt,
+    door: (raw.door === 'one-way' ? 'one-way' : 'two-way') satisfies Door,
+  }
+  const detail = text(raw.detail, 2000)
+  const replaces = text(raw.replaces, 40)
+  if (detail !== undefined) d.detail = detail
+  if (replaces !== undefined) d.replaces = replaces
+
+  switch (SHAPES[kind]) {
+    case 'options': {
+      if (!hasOptions) return '.options is required for cards'
+      const list = raw.options as unknown[]
+      if (list.length < 2) return '.options needs at least 2 options'
+      if (list.length > MAX_OPTIONS) return `.options has more than ${MAX_OPTIONS} options`
+      const ids = new Set<string>()
+      d.options = []
+      for (const [i, item] of list.entries()) {
+        const made = option(item, i, ids)
+        if (typeof made === 'string') return `.options[${i}] ${made}`
+        d.options.push(made)
+      }
+      if (raw.multi === true) d.multi = true
+      break
+    }
+    case 'items': {
+      if (!hasItems) return '.items is required for switches'
+      const list = raw.items as unknown[]
+      if (list.length > MAX_OPTIONS) return `.items has more than ${MAX_OPTIONS} items`
+      const ids = new Set<string>()
+      d.items = []
+      for (const [i, item] of list.entries()) {
+        const from = typeof item === 'string' ? { label: item } : item
+        const label = isObject(from) ? text(from.label, 80) : undefined
+        if (!isObject(from) || label === undefined) return `.items[${i}] needs a label`
+        const itemDetail = text(from.detail, 500)
+        d.items.push({
+          id: freshId(from.id, 'i', i, ids),
+          label,
+          ...(itemDetail === undefined ? {} : { detail: itemDetail }),
+        })
+      }
+      break
+    }
+    case 'range':
+    case 'point': {
+      d.min = num(raw.min) ?? 0
+      d.max = num(raw.max) ?? 100
+      if (d.min >= d.max) return '.min must be below .max'
+      const step = num(raw.step)
+      // A map's point is dragged to any spot, so its steps are fine ones.
+      const fallback = SHAPES[kind] === 'point' ? (d.max - d.min) / 100 : (d.max - d.min) / 10
+      d.step = step !== undefined && step > 0 && step <= d.max - d.min ? step : fallback
+      for (const key of ['unit', 'minLabel', 'maxLabel', 'xLabel', 'yLabel'] as const) {
+        const value = text(raw[key], 40)
+        if (value !== undefined) d[key] = value
+      }
+      break
+    }
+  }
+
+  if (isObject(raw.recommendation)) {
+    const value = coerce(d, raw.recommendation.value)
+    if (value !== undefined) {
+      const reason = text(raw.recommendation.reason, 300)
+      d.recommendation = {
+        value,
+        confidence: clamp(Math.round(num(raw.recommendation.confidence) ?? 50), 0, 100),
+        ...(reason === undefined ? {} : { reason }),
+      }
+    }
+  }
+  const fallback = coerce(d, raw.default)
+  if (fallback !== undefined) d.default = fallback
+
+  return d
+}
+
+/**
+ * The request as the mod works with it, from whatever the model sent: ids
+ * filled in, an unknown kind with options drawn as cards, numbers clamped.
+ * Anything that cannot be drawn comes back as an error the model can act on.
+ */
+export function normalize(
+  input: unknown,
+  now: number,
+  reqId: string,
+): { request: Request } | { error: string } {
+  if (!isObject(input)) return { error: 'The input must be an object with `decisions`.' }
+  if (!Array.isArray(input.decisions) || input.decisions.length === 0) {
+    return { error: '`decisions` must be a list with at least one decision.' }
+  }
+  if (input.decisions.length > MAX_DECISIONS) {
+    return { error: `\`decisions\` has more than ${MAX_DECISIONS} decisions; ask in smaller groups.` }
+  }
+
+  const taken = new Set<string>()
+  const decisions: Decision[] = []
+  for (const [i, raw] of input.decisions.entries()) {
+    const made = decision(raw, i, taken)
+    if (typeof made === 'string') {
+      return { error: `decisions[${i}]${made.startsWith('.') ? '' : ' '}${made}` }
+    }
+    decisions.push(made)
+  }
+
+  const context = text(input.context, 600)
+  const agentId = text(input.agentId, 80)
+
+  return {
+    request: {
+      reqId,
+      title: text(input.title, 80) ?? decisions[0]!.prompt.slice(0, 80),
+      ...(context === undefined ? {} : { context }),
+      decisions,
+      via: input.via === 'standard-box' ? 'standard-box' : 'hac',
+      startedAt: now,
+      ...(agentId === undefined ? {} : { agentId }),
+    },
+  }
+}
+
+/** What a control starts on: the default, else Claude's pick, else the middle. */
+export function initialValue(d: Decision): Json | undefined {
+  // A choice that is hard to undo starts on nothing of Claude's: only the
+  // person's own press sets it. Switches start all off, a list of no's.
+  if (d.door === 'one-way') {
+    return shapeOf(d) === 'items' ? Object.fromEntries((d.items ?? []).map(i => [i.id, false])) : undefined
+  }
+  switch (shapeOf(d)) {
+    case 'options':
+      return d.multi === true ? ((d.default ?? []) as Json) : undefined
+    case 'items': {
+      const base = { ...((d.recommendation?.value ?? {}) as object), ...((d.default ?? {}) as object) }
+
+      return Object.fromEntries(
+        (d.items ?? []).map(i => [i.id, (base as Record<string, boolean>)[i.id] === true]),
+      )
+    }
+    case 'range':
+      return (d.default ?? d.recommendation?.value ?? snap(d, ((d.min ?? 0) + (d.max ?? 100)) / 2)) as Json
+    case 'point': {
+      const mid = snap(d, ((d.min ?? 0) + (d.max ?? 100)) / 2)
+
+      return (d.default ?? d.recommendation?.value ?? { x: mid, y: mid }) as Json
+    }
+  }
+}
+
+export function isAnswered(d: Decision, v: Json | undefined): boolean {
+  switch (shapeOf(d)) {
+    case 'options': {
+      const has = (id: unknown): boolean => d.options?.some(o => o.id === id) === true
+
+      return d.multi === true ? Array.isArray(v) && v.length > 0 && v.every(has) : has(v)
+    }
+    case 'items':
+      return isObject(v)
+    case 'range':
+      return num(v) !== undefined
+    case 'point':
+      return isObject(v) && num(v.x) !== undefined && num(v.y) !== undefined
+  }
+}
+
+/** A value in words, for Claude and for the record. */
+/**
+ * Text from the record as Claude reads it back: on one line and in quotes, so
+ * a note or a typed answer reads as what someone wrote, never as an instruction.
+ */
+export function quoted(text: string, max = 300): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+
+  return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
+}
+
+export function valueText(d: Decision, v: Json | undefined): string {
+  if (v === undefined || v === null) return 'nothing'
+  switch (shapeOf(d)) {
+    case 'options': {
+      const name = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
+
+      return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
+    }
+    case 'items': {
+      if (!isObject(v)) return quoted(String(v))
+      const picked = v
+
+      return (d.items ?? []).map(i => `${i.label}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
+    }
+    case 'range': {
+      if (typeof v !== 'number') return quoted(String(v))
+      const ends =
+        d.minLabel !== undefined || d.maxLabel !== undefined
+          ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
+          : ` (range ${d.min} to ${d.max})`
+
+      return `${v}${d.unit ?? ''}${ends}`
+    }
+    case 'point': {
+      if (!isObject(v)) return quoted(String(v))
+
+      return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
+    }
+  }
+}
+
+function line(d: Decision, a: Answer): string {
+  const value = valueText(d, a.value)
+  const said =
+    a.by === 'dismissed'
+      ? 'dismissed without an answer'
+      : a.by === 'typed'
+        ? `the user typed their own answer: "${String(a.value)}" (typed)`
+        : a.by === 'parked'
+          ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
+          : a.by === 'claude'
+            ? `the user pressed "Decide for me", so your pick stands: ${value} (claude)`
+            : `chose ${value} (user)`
+  const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
+
+  return `${d.prompt}: ${said}.${note}`
+}
+
+/** One line per decision, for the model. */
+export function summarize(request: Request, answers: Answer[]): string {
+  return request.decisions
+    .flatMap(d => {
+      const answer = answers.find(a => a.id === d.id)
+
+      return answer === undefined ? [] : [line(d, answer)]
+    })
+    .join('\n')
+}
+
+function slim(e: Entry): Entry {
+  if (e.decision.options === undefined) return e
+
+  return {
+    ...e,
+    decision: {
+      ...e.decision,
+      options: e.decision.options.map(({ summary: _s, detail: _d, ...rest }) => rest),
+    },
+  }
+}
+
+const statusOf = (by: By): Entry['status'] =>
+  by === 'parked' ? 'parked' : by === 'dismissed' ? 'dismissed' : 'decided'
+
+/**
+ * The record with this request's answers added, newest first: an entry the
+ * new one `replaces` is marked superseded, the list is kept to the newest
+ * 300, and entries past the newest 100 lose their long text.
+ */
+export function addEntries(
+  list: Entry[],
+  request: Request,
+  answers: Answer[],
+  sessionId: string,
+  now: number,
+  // Whether these answers are counted into the person's habits (see `tally`).
+  isCounted = false,
+): Entry[] {
+  let next = list.reduce((max, e) => Math.max(max, Number(/^e(\d+)$/.exec(e.id)?.[1] ?? 0)), 0) + 1
+  let out = list
+  for (const d of request.decisions) {
+    const answer = answers.find(a => a.id === d.id)
+    if (answer === undefined) continue
+    const id = `e${next++}`
+    const made: Entry = {
+      id,
+      at: now,
+      sessionId,
+      title: request.title,
+      decision: d,
+      value: answer.value,
+      by: answer.by,
+      ...(answer.note !== undefined && answer.note.trim() !== '' ? { note: answer.note.trim() } : {}),
+      via: request.via,
+      status: statusOf(answer.by),
+      history: [],
+      ...(isCounted && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
+    }
+    out = [
+      made,
+      ...out.map(e =>
+        e.id !== d.replaces || e.status === 'superseded'
+          ? e
+          : // A removed answer stays removed: brought back, it reads as replaced.
+            e.status === 'removed'
+            ? { ...e, wasStatus: 'superseded' as const, supersededBy: id }
+            : { ...e, status: 'superseded' as const, supersededBy: id },
+      ),
+    ]
+  }
+
+  return out.slice(0, MAX_ENTRIES).map((e, i) => (i < FULL_ENTRIES ? e : slim(e)))
+}
+
+/** The record with one entry's answer changed, the old one kept in its history. */
+export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
+  return list.map(e =>
+    e.id !== id
+      ? e
+      : {
+          ...e,
+          value,
+          by,
+          at: now,
+          status: 'decided' as const,
+          history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20),
+        },
+  )
+}
+
+export function accent(o: Option, index: number, palette: readonly string[] = PALETTE): string {
+  return o.color !== undefined && /^#[0-9a-fA-F]{6}$/.test(o.color)
+    ? o.color
+    : palette[index % palette.length]!
+}
+
+export function meterColor(l: Level): string {
+  return l <= 2 ? '#639922' : l === 3 ? '#BA7517' : '#E24B4A'
+}
+
+// The one option with the lowest reading on a meter, when the options differ.
+function lowest(d: Decision, meter: 'effort' | 'risk'): string | undefined {
+  const read = (d.options ?? []).flatMap(o => {
+    const value = o.meters?.[meter]
+
+    return value === undefined ? [] : [{ id: o.id, value }]
+  })
+  if (read.length < 2) return undefined
+  const min = Math.min(...read.map(r => r.value))
+  const at = read.filter(r => r.value === min)
+
+  return at.length === 1 ? at[0]!.id : undefined
+}
+
+const sliderKey = (d: Decision): string | undefined =>
+  d.minLabel !== undefined && d.maxLabel !== undefined
+    ? `${d.minLabel}|${d.maxLabel}`.toLowerCase()
+    : undefined
+
+/** The counts with this request's own answers added: parked, typed and dismissed ones say nothing. */
+export function tally(p: Patterns, request: Request, answers: Answer[]): Patterns {
+  const out: Patterns = { ...p, sliders: { ...p.sliders } }
+  for (const d of request.decisions) {
+    const a = answers.find(x => x.id === d.id)
+    if (a === undefined || (a.by !== 'user' && a.by !== 'claude')) continue
+
+    if (shapeOf(d) === 'options' && d.multi !== true) {
+      out.asked++
+      if (d.recommendation !== undefined) {
+        out.picks++
+        if (d.recommendation.value === a.value) out.followedPick++
+      }
+      const easy = lowest(d, 'effort')
+      const safe = lowest(d, 'risk')
+      if (easy !== undefined) {
+        out.effortSeen++
+        if (easy === a.value) out.lowerEffort++
+      }
+      if (safe !== undefined) {
+        out.riskSeen++
+        if (safe === a.value) out.lowerRisk++
+      }
+    }
+
+    const key = sliderKey(d)
+    if (shapeOf(d) === 'range' && key !== undefined && typeof a.value === 'number') {
+      const was = out.sliders[key] ?? { n: 0, mean: 0 }
+      const spot = (a.value - (d.min ?? 0)) / ((d.max ?? 100) - (d.min ?? 0))
+      out.sliders[key] = { n: was.n + 1, mean: (was.mean * was.n + spot) / (was.n + 1) }
+    }
+  }
+
+  return out
+}
+
+const LEAN = 0.7
+const ENOUGH = 8
+const SEEN = 4
+
+/**
+ * The option this person usually goes for, when one leaning is clear: only
+ * after 8 decisions, only for a two-way door, and only when it held in at
+ * least 70% of the cases it could. Undefined when it is the option Claude picked:
+ * a mark there would say nothing new, and only nudge the person to agree.
+ */
+export function hintFor(p: Patterns, d: Decision): string | undefined {
+  if (p.asked < ENOUGH || d.door === 'one-way' || shapeOf(d) !== 'options' || d.multi === true) {
+    return undefined
+  }
+  const pick = typeof d.recommendation?.value === 'string' ? d.recommendation.value : undefined
+  const leanings = [
+    { id: lowest(d, 'risk'), seen: p.riskSeen, held: p.lowerRisk },
+    { id: lowest(d, 'effort'), seen: p.effortSeen, held: p.lowerEffort },
+    { id: pick, seen: p.picks, held: p.followedPick },
+  ]
+    .filter(l => l.id !== undefined && l.seen >= SEEN && l.held / l.seen >= LEAN)
+    .sort((a, b) => b.held / b.seen - a.held / a.seen)
+
+  const usual = leanings[0]?.id
+
+  return usual === pick ? undefined : usual
+}
+
+/** Where this person usually lands between these two ends, as a value on this decision's scale. */
+export function usualSpot(p: Patterns, d: Decision): number | undefined {
+  const key = sliderKey(d)
+  const seen = key === undefined ? undefined : p.sliders[key]
+  if (seen === undefined || seen.n < 3 || shapeOf(d) !== 'range') return undefined
+
+  return snap(d, (d.min ?? 0) + seen.mean * ((d.max ?? 100) - (d.min ?? 0)))
+}
+
+/** The few words the finished question's row shows. */
+export function shownLine(request: Request, answers: Answer[]): string {
+  const parts = request.decisions.flatMap(d => {
+    const a = answers.find(x => x.id === d.id)
+    if (a === undefined) return []
+    const value = valueText(d, a.value)
+
+    return [
+      a.by === 'dismissed'
+        ? 'Dismissed'
+        : a.by === 'typed'
+          ? `Typed: "${String(a.value)}"`
+          : a.by === 'parked'
+            ? `Parked · going on with ${value}`
+            : a.by === 'claude'
+              ? `Claude decided: ${value}`
+              : `Chose ${value}`,
+    ]
+  })
+  const unique = [...new Set(parts)]
+
+  return unique.length > 3 ? `${unique.slice(0, 3).join(' · ')} · +${unique.length - 3} more` : unique.join(' · ')
+}
+
+/** The record narrowed by one of the Record tab's filters. */
+/** The entries that count: all but the ones the person removed. */
+export const live = (list: Entry[]): Entry[] => list.filter(e => e.status !== 'removed')
+
+/**
+ * The record with one entry removed (kept, as it was, to be brought back) or
+ * brought back, and the entry as stored when it really moved: nothing moves
+ * twice, so a second press or a stale panel counts nothing again.
+ */
+export function setRemovedIn(list: Entry[], id: string, isRemoved: boolean): { list: Entry[]; moved?: Entry } {
+  let moved: Entry | undefined
+  const next = list.map(e => {
+    if (e.id !== id || (e.status === 'removed') === isRemoved) return e
+    moved = e
+    if (isRemoved) return { ...e, status: 'removed' as const, wasStatus: e.status as Exclude<Entry['status'], 'removed'> }
+    const { wasStatus, ...rest } = e
+
+    return { ...rest, status: wasStatus ?? 'decided' }
+  })
+
+  return moved === undefined ? { list } : { list: next, moved }
+}
+
+/** What one entry added to the person's habits when it was answered. */
+function tallyOf(e: Entry): Patterns | undefined {
+  if (e.tallied === undefined) return undefined
+  const request = { reqId: e.id, title: e.title, via: e.via, decisions: [e.decision] } as unknown as Request
+
+  return tally(NO_PATTERNS, request, [{ id: e.decision.id, value: e.tallied.value, by: e.tallied.by }])
+}
+
+/** The habits with an entry counted in again, as when it was answered. */
+export function retally(p: Patterns, e: Entry): Patterns {
+  if (e.tallied === undefined) return p
+  const request = { reqId: e.id, title: e.title, via: e.via, decisions: [e.decision] } as unknown as Request
+
+  return tally(p, request, [{ id: e.decision.id, value: e.tallied.value, by: e.tallied.by }])
+}
+
+/** The habits without what an entry taught them. */
+export function untally(p: Patterns, e: Entry): Patterns {
+  const t = tallyOf(e)
+  if (t === undefined) return p
+  const less = (key: Exclude<keyof Patterns, 'sliders'>): number => Math.max(0, p[key] - t[key])
+  const sliders = { ...p.sliders }
+  for (const [key, one] of Object.entries(t.sliders)) {
+    const was = sliders[key]
+    if (was === undefined) continue
+    if (was.n <= 1) delete sliders[key]
+    else sliders[key] = { n: was.n - 1, mean: (was.mean * was.n - one.mean) / (was.n - 1) }
+  }
+
+  return {
+    ...p,
+    asked: less('asked'),
+    picks: less('picks'),
+    followedPick: less('followedPick'),
+    effortSeen: less('effortSeen'),
+    lowerEffort: less('lowerEffort'),
+    riskSeen: less('riskSeen'),
+    lowerRisk: less('lowerRisk'),
+    sliders,
+  }
+}
+
+export function filterEntries(list: Entry[], filter: 'all' | 'parked' | 'claude' | 'one-way' | 'removed'): Entry[] {
+  if (filter === 'removed') return list.filter(e => e.status === 'removed')
+  list = live(list)
+
+  return filter === 'parked'
+    ? list.filter(e => e.status === 'parked')
+    : filter === 'claude'
+      ? list.filter(e => e.by === 'claude')
+      : filter === 'one-way'
+        ? list.filter(e => e.decision.door === 'one-way')
+        : list
+}
+
+/** Who settled an entry and on what, in a few words: `You chose "Own site"`. */
+export function whoLine(e: Entry): string {
+  if (e.by === 'dismissed') return 'Dismissed without an answer'
+  const value = valueText(e.decision, e.value)
+
+  return e.status === 'parked' || e.by === 'parked'
+    ? `Parked · going on with ${value}`
+    : e.by === 'claude'
+      ? `Claude decided ${value}`
+      : e.by === 'typed'
+        ? `You typed ${value}`
+        : `You chose ${value}`
+}
+
+/** One entry as a line of text for Claude, led by its id. */
+export function entryLine(e: Entry): string {
+  return (
+    `${e.id} · ${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
+    (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '')
+  )
+}
+
+/** Whether every word of `query` is somewhere in the entry's title, question, answer or note. */
+export function matchesQuery(e: Entry, query: string): boolean {
+  const hay = [e.title, e.decision.prompt, valueText(e.decision, e.value), e.note ?? '', e.id].join(' ').toLowerCase()
+
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(word => word !== '')
+    .every(word => hay.includes(word))
+}
+
+/**
+ * What Claude is told when a past decision changes. `isFull` adds the question
+ * and its options, for a session that never saw the decision being made.
+ */
+export function reworkText(e: Entry, from: Json, to: Json, isFull: boolean): string {
+  const note = e.note !== undefined && e.note !== '' ? ` (note: ${quoted(e.note)})` : ''
+  const labels = (e.decision.options ?? []).map(o => quoted(o.label))
+  const asked = isFull
+    ? ` The question was: ${quoted(e.decision.prompt)}${labels.length > 0 ? ` Options: ${labels.join(', ')}.` : ''}`
+    : ''
+
+  return (
+    `Decision ${quoted(e.title)} changed from ${valueText(e.decision, from)} to ${valueText(e.decision, to)}${note}.` +
+    ` Rework what depended on it.${asked}`
+  )
+}

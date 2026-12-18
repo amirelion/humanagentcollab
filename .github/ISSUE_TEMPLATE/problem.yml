@@ -1,0 +1,25 @@
+name: Report a problem
+description: Something did not work, or a question was confusing
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out anything private from your text and screenshots.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: What did you expect, and what did you see? A screenshot helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where do you use Claude Code?
+      options: [Desktop app on Mac, Desktop app on Windows, VS Code, Terminal, Phone or web, Other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Claude Code version
+      description: Run "claude --version" in a terminal, if you can.

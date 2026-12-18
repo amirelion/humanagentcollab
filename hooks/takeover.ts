@@ -1,0 +1,373 @@
+import type { Answer, Decision, Request } from '../types'
+import { shapeOf, snap } from './model'
+
+// Claude's built-in question tool, as far as the mod reads it.
+type Question = {
+  question: string
+  header?: string
+  multiSelect?: boolean
+  kind?: string
+  options: { label: string; description?: string; preview?: string }[]
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+
+function questionsOf(input: unknown): Question[] | undefined {
+  if (!isObject(input) || !Array.isArray(input.questions) || input.questions.length === 0) return undefined
+  const out: Question[] = []
+  for (const q of input.questions) {
+    if (!isObject(q) || typeof q.question !== 'string' || q.question.trim() === '') return undefined
+    // Only a choice between options is drawn; a text or number question is the box's own.
+    if (q.kind !== undefined && q.kind !== 'choice') return undefined
+    if (!Array.isArray(q.options) || q.options.length < 2) return undefined
+    if (!q.options.every(o => isObject(o) && typeof o.label === 'string' && o.label.trim() !== '')) return undefined
+    out.push(q as unknown as Question)
+  }
+
+  return out
+}
+
+/**
+ * A call of the built-in question tool as a `decide` input: one cards
+ * decision per question. Undefined when any question is not a plain choice,
+ * so the built-in box keeps it.
+ */
+export function fromAsk(input: unknown): Record<string, unknown> | undefined {
+  const questions = questionsOf(input)
+  if (questions === undefined) return undefined
+
+  return {
+    title: questions[0]!.header?.trim() || 'Claude asks',
+    via: 'standard-box',
+    decisions: questions.map(q => ({
+      kind: 'cards',
+      prompt: q.question,
+      ...(q.multiSelect === true ? { multi: true } : {}),
+      options: q.options.map(o => ({
+        label: o.label,
+        ...(typeof o.description === 'string' ? { summary: o.description } : {}),
+        ...(typeof o.preview === 'string' ? { detail: o.preview } : {}),
+      })),
+    })),
+  }
+}
+
+/**
+ * The built-in tool's own result for these answers: each question's text to
+ * the label picked (several joined with ", "), or to what the person typed.
+ * Decisions are matched to questions by position (`d1` is the first).
+ */
+export function toAskResult(
+  input: unknown,
+  answers: Answer[],
+): { questions: unknown[]; answers: Record<string, string>; annotations?: Record<string, { notes: string }> } {
+  const questions = questionsOf(input) ?? []
+  const out: Record<string, string> = {}
+  questions.forEach((q, i) => {
+    const a = answers[i]
+    if (a === undefined) return
+    const label = (id: unknown): string => {
+      const at = typeof id === 'string' ? Number(/^o(\d+)$/.exec(id)?.[1] ?? 0) - 1 : -1
+
+      return q.options[at]?.label ?? String(id)
+    }
+    out[q.question] =
+      a.by === 'typed' ? String(a.value) : Array.isArray(a.value) ? a.value.map(label).join(', ') : label(a.value)
+  })
+
+  // A note the person added goes back the way the box's own notes do: by question.
+  // The note box belongs to the whole request, so every question carries it.
+  const note = answers.find(a => a.note !== undefined && a.note !== '')?.note
+
+  return {
+    questions: (input as { questions: unknown[] }).questions,
+    answers: out,
+    ...(note !== undefined && questions.length > 0
+      ? { annotations: Object.fromEntries(questions.map(q => [q.question, { notes: note }])) }
+      : {}),
+  }
+}
+
+/**
+ * Answers the built-in box gave by itself, the person away from the keyboard,
+ * as parked ones: they are not the person's and teach nothing of their ways.
+ */
+export function unlessAway(result: unknown, answers: Answer[]): Answer[] {
+  const ms = isObject(result) && typeof result.afkTimeoutMs === 'number' ? result.afkTimeoutMs : undefined
+  if (ms === undefined) return answers
+  const note = `The question answered itself after ${Math.max(1, Math.round(ms / 60_000))} min while you were away. Change it if it is wrong.`
+
+  return answers.map(a => ({ ...a, by: 'parked' as const, note: a.note === undefined ? note : `${a.note} (${note})` }))
+}
+
+/**
+ * True for the note the engine puts in a box's answer when the person sent a
+ * message instead of answering: nobody's answer, never text they typed.
+ */
+export const isWrittenInstead = (said: unknown): boolean =>
+  typeof said === 'string' && /^\[User did not answer\b/.test(said.trim())
+
+/**
+ * The built-in box's own answers as the mod's, for the record: a label picked
+ * becomes that option, anything else is what the person typed.
+ */
+export function fromAskResult(input: unknown, result: unknown): Answer[] {
+  const questions = questionsOf(input) ?? []
+  const given = isObject(result) && isObject(result.answers) ? result.answers : {}
+
+  return questions.flatMap((q, i): Answer[] => {
+    const said = given[q.question]
+    if (typeof said !== 'string' || said === '' || isWrittenInstead(said)) return []
+    const idOf = (label: string): string | undefined => {
+      const at = q.options.findIndex(o => o.label === label.trim())
+
+      return at < 0 ? undefined : `o${at + 1}`
+    }
+    const one = idOf(said)
+    if (one !== undefined) return [{ id: `d${i + 1}`, value: q.multiSelect === true ? [one] : one, by: 'user' as const }]
+    const many = said.split(',').map(idOf)
+    if (q.multiSelect === true && many.every(id => id !== undefined)) {
+      return [{ id: `d${i + 1}`, value: many as string[], by: 'user' as const }]
+    }
+
+    return [{ id: `d${i + 1}`, value: said, by: 'typed' as const }]
+  })
+}
+
+// One question as `$.ui.ask` takes it: the engine's own dialog, labels only.
+export type BoxQuestion = { question: string; header: string; multiSelect: boolean; options: string[]; descriptions: string[] }
+
+// One question as the built-in AskUserQuestion tool takes it.
+export type AskQuestion = { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }
+
+/**
+ * A request as input for the built-in AskUserQuestion tool, for Claude to
+ * call where HAC cannot draw (a phone, the web): the questions of
+ * `toAsk`, each option with a line under it. Undefined where `toAsk` is.
+ */
+export function toAskInput(request: Request): AskQuestion[] | undefined {
+  return toAsk(request)?.map(q => ({
+    question: q.question,
+    header: q.header,
+    multiSelect: q.multiSelect,
+    options: q.options.map((label, i) => ({ label, description: q.descriptions[i] ?? label })),
+  }))
+}
+
+/**
+ * The built-in tool's answers to the questions of `toAskInput(request)`, which
+ * it keys by each question's text, as the request's own answers.
+ */
+export function fromHandedAsk(request: Request, result: unknown): Answer[] {
+  const given = isObject(result) && isObject(result.answers) ? result.answers : {}
+  const questions = toAsk(request) ?? []
+  const said: Record<string, unknown> = {}
+  request.decisions.forEach((d, i) => {
+    const q = questions[i]
+    if (q !== undefined && typeof given[q.question] === 'string') said[d.prompt] = given[q.question]
+  })
+
+  const answers = fromBox(request, { answers: said })
+  // A note typed in the built-in box rides on the first answer, as one typed in the panel does.
+  const notes = isObject(result) && isObject(result.annotations) ? Object.values(result.annotations) : []
+  const note = notes.map(n => (isObject(n) && typeof n.notes === 'string' ? n.notes.trim() : '')).find(n => n !== '')
+
+  return note === undefined ? answers : answers.map((a, i) => (i === 0 ? { ...a, note } : a))
+}
+
+const num = (n: number): string => String(Number(n.toFixed(4)))
+
+// Up to four values along a scale, its ends included.
+function stopsOf(d: Decision): number[] {
+  const [min, max] = [d.min ?? 0, d.max ?? 100]
+
+  const stops = [...new Set([0, 1, 2, 3].map(i => snap(d, min + (i * (max - min)) / 3)))]
+  // Claude's pick is always one of them: it takes the place of the stop nearest to it.
+  const pick = d.recommendation?.value
+  if (typeof pick === 'number' && !stops.includes(pick) && stops.length > 2) {
+    const inner = stops.slice(1, -1)
+    const nearest = inner.reduce((best, s) => (Math.abs(s - pick) < Math.abs(best - pick) ? s : best), inner[0]!)
+    stops[stops.indexOf(nearest)] = snap(d, pick)
+  }
+
+  return [...new Set(stops)].sort((a, b) => a - b)
+}
+
+// The four corners of a 2x2 map, as the dialog names them and the point each stands for.
+function cornersOf(d: Decision): { label: string; value: { x: number; y: number } }[] {
+  const [min, max] = [d.min ?? 0, d.max ?? 100]
+  const [x, y] = [d.xLabel ?? 'across', d.yLabel ?? 'up']
+  const [low, high] = [min + (max - min) / 4, min + ((max - min) * 3) / 4]
+
+  return [
+    { label: `More ${x}, more ${y}`, value: { x: high, y: high } },
+    { label: `More ${x}, less ${y}`, value: { x: high, y: low } },
+    { label: `Less ${x}, more ${y}`, value: { x: low, y: high } },
+    { label: `Less ${x}, less ${y}`, value: { x: low, y: low } },
+  ]
+}
+
+// One decision as a question box can ask it: its labels, a line under each
+// label for a box that shows one, and what to say beside the question because
+// the engine's own dialog shows labels alone. Undefined when it cannot.
+function boxed(d: Decision): { options: string[]; descriptions: string[]; notes: string[]; multiSelect: boolean } | undefined {
+  const pick = d.recommendation?.value
+  const shape = shapeOf(d)
+  const mine = "★ Claude's pick. "
+  if (shape === 'items') {
+    const items = d.items ?? []
+    if (items.length < 1 || items.length > 4 || items.some(i => i.label.includes(','))) return undefined
+    const yes = isObject(pick) ? items.filter(i => pick[i.id] === true).map(i => `"${i.label}"`) : []
+    // One switch alone is a plain yes or no.
+    if (items.length === 1) {
+      const said = isObject(pick) && typeof pick[items[0]!.id] === 'boolean' ? pick[items[0]!.id] : undefined
+
+      return {
+        options: ['Yes', 'No'],
+        descriptions: [`${said === true ? mine : ''}${items[0]!.detail ?? `Turn on: ${items[0]!.label}`}`, `${said === false ? mine : ''}Leave it off`],
+        notes: said === undefined ? [] : [`Claude's pick: ${said === true ? 'Yes' : 'No'}`],
+        multiSelect: false,
+      }
+    }
+
+    return {
+      options: items.map(i => i.label),
+      descriptions: items.map(i => `${isObject(pick) && pick[i.id] === true ? mine : ''}${i.detail ?? 'Tick for yes'}`),
+      notes: ['tick each yes; the rest are no', ...(yes.length > 0 ? [`Claude's pick: yes to ${yes.join(', ')}`] : [])],
+      multiSelect: true,
+    }
+  }
+  if (shape === 'range') {
+    const unit = d.unit ?? ''
+    const end = (n: number, label?: string): string => `${num(n)}${unit}${label === undefined ? '' : ` ${label}`}`
+    const stops = stopsOf(d)
+
+    return {
+      options: stops.map(n => `${num(n)}${unit}`),
+      descriptions: stops.map(
+        (n, i) =>
+          `${n === pick ? mine : ''}${
+            i === 0
+              ? `Lowest${d.minLabel === undefined ? '' : `: ${d.minLabel}`}`
+              : i === stops.length - 1
+                ? `Highest${d.maxLabel === undefined ? '' : `: ${d.maxLabel}`}`
+                : 'In between'
+          }`,
+      ),
+      notes: [
+        `from ${end(d.min ?? 0, d.minLabel)} to ${end(d.max ?? 100, d.maxLabel)}`,
+        ...(typeof pick === 'number' ? [`Claude's pick: ${num(pick)}${unit}`] : []),
+        'pick one, or type a number',
+      ],
+      multiSelect: false,
+    }
+  }
+  if (shape === 'point') {
+    const corners = cornersOf(d)
+
+    return {
+      options: corners.map(c => c.label),
+      descriptions: corners.map(c => `${d.xLabel ?? 'Across'} ${num(c.value.x)}, ${d.yLabel ?? 'Up'} ${num(c.value.y)}`),
+      notes: [],
+      multiSelect: false,
+    }
+  }
+  const options = d.options ?? []
+  const risky = options.filter(o => o.risky === true).map(o => `"${o.label}"`)
+  const picked = options.find(o => o.id === pick)
+
+  return {
+    options: options.map(o => o.label),
+    descriptions: options.map(
+      o => `${o.risky === true ? '⚠ Risky. ' : ''}${o.id === pick ? mine : ''}${o.summary ?? o.detail ?? o.label}`,
+    ),
+    notes: [
+      ...(risky.length > 0 ? [`⚠ risky: ${risky.join(', ')}`] : []),
+      ...(picked !== undefined ? [`Claude's pick: "${picked.label}"`] : []),
+    ],
+    multiSelect: d.multi === true,
+  }
+}
+
+/**
+ * A request as questions for the engine's own dialog (`$.ui.ask`), one per
+ * decision in the request's order, for when HAC has nowhere to draw:
+ * cards as their labels, switches as a tick list, a scale as a few stops, a
+ * 2x2 map as its four corners. Undefined unless the dialog can ask all of
+ * it: at most four decisions, each with two to four distinct labels (one to
+ * four for switches).
+ */
+export function toAsk(request: Request): BoxQuestion[] | undefined {
+  if (request.decisions.length > 4) return undefined
+  const out: BoxQuestion[] = []
+  for (const d of request.decisions) {
+    const b = boxed(d)
+    if (b === undefined || b.options.length > 4 || b.options.length < 2) return undefined
+    if (new Set(b.options).size !== b.options.length) return undefined
+    const notes = [...b.notes, ...(d.door === 'one-way' ? ['one-way door, hard to undo'] : [])]
+    out.push({
+      question: notes.length > 0 ? `${d.prompt} (${notes.join(' · ')})` : d.prompt,
+      header: request.title.slice(0, 12),
+      multiSelect: b.multiSelect,
+      options: b.options,
+      descriptions: b.descriptions,
+    })
+  }
+  if (new Set(request.decisions.map(d => d.prompt)).size !== out.length) return undefined
+
+  return out
+}
+
+/**
+ * The box's answers to `toAsk(request)` as the request's own: a label picked
+ * is the value it stands for, a number typed for a scale is that number, and
+ * anything else is what the person typed. A decision the box gave no answer
+ * for is left out.
+ */
+export function fromBox(request: Request, result: unknown): Answer[] {
+  const given = isObject(result) && isObject(result.answers) ? result.answers : {}
+
+  return request.decisions.flatMap((d): Answer[] => {
+    const said = given[d.prompt]
+    if (typeof said !== 'string' || isWrittenInstead(said)) return []
+    const shape = shapeOf(d)
+    const typed: Answer[] = [{ id: d.id, value: said, by: 'typed' }]
+    if (shape === 'items') {
+      const items = d.items ?? []
+      if (items.length === 1) {
+        const yes = said.trim() === 'Yes' || said.trim() === items[0]!.label
+        if (!yes && said.trim() !== 'No' && said.trim() !== '') return typed
+
+        return [{ id: d.id, value: { [items[0]!.id]: yes }, by: 'user' }]
+      }
+      const ticked = said.split(',').map(s => s.trim()).filter(s => s !== '')
+      if (!ticked.every(label => items.some(i => i.label === label))) return typed
+
+      return [{ id: d.id, value: Object.fromEntries(items.map(i => [i.id, ticked.includes(i.label)])), by: 'user' }]
+    }
+    if (said.trim() === '') return []
+    if (shape === 'range') {
+      const unit = d.unit ?? ''
+      const stop = stopsOf(d).find(n => `${num(n)}${unit}` === said.trim())
+      const text = unit !== '' && said.trim().endsWith(unit) ? said.trim().slice(0, -unit.length) : said.trim()
+      const n = stop ?? (/^-?\d+(\.\d+)?$/.test(text.trim()) ? Number(text) : undefined)
+
+      return n === undefined ? typed : [{ id: d.id, value: snap(d, n), by: 'user' }]
+    }
+    if (shape === 'point') {
+      const corner = cornersOf(d).find(c => c.label === said.trim())
+
+      return corner === undefined ? typed : [{ id: d.id, value: corner.value, by: 'user' }]
+    }
+    const idOf = (label: string): string | undefined => (d.options ?? []).find(o => o.label === label.trim())?.id
+    const one = idOf(said)
+    if (one !== undefined) return [{ id: d.id, value: d.multi === true ? [one] : one, by: 'user' }]
+    const many = said.split(',').map(idOf)
+    if (d.multi === true && many.every(id => id !== undefined)) {
+      return [{ id: d.id, value: many as string[], by: 'user' }]
+    }
+
+    return typed
+  })
+}
