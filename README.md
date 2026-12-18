@@ -6,9 +6,9 @@ HumanAgentCollab is an add-on (a "mod") for Claude Code. When Claude needs a dec
 
 <img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option marked, and Claude's pick marked with how sure it is" width="556">
 
-**See it in a one-minute demo:**
+**See it in a one-minute demo (opens YouTube):**
 
-<a href="https://www.youtube.com/watch?v=wRXcF64Xnyw"><img src="docs/images/hac-demo-poster.jpg" alt="Play the demo video on YouTube: HumanAgentCollab, open source for Claude Code. Did you decide, or did you just say yes?" width="640"></a>
+<a href="https://youtu.be/wRXcF64Xnyw"><img src="docs/images/hac-demo-poster.jpg" alt="Play the demo video on YouTube: HumanAgentCollab, open source for Claude Code. Did you decide, or did you just say yes?" width="640"></a>
 
 ## What it does
 
