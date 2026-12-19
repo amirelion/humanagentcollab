@@ -10,8 +10,6 @@ HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App 
 
 https://github.com/user-attachments/assets/440e07f1-8342-4d4d-88c3-4a44d42d6307
 
-Also on [YouTube](https://youtu.be/-RP5xipnm7Y).
-
 ## What it does
 
 - **Shows the options next to each other**, with the effort, cost and risk of each. Claude marks the one it would pick and says how sure it is.
