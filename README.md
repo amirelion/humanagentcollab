@@ -8,7 +8,7 @@ HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App 
 
 **See it in a one-minute demo:**
 
-https://github.com/user-attachments/assets/2b0c9248-fb35-4a4b-afca-751b392817b7
+[![The HAC demo video: did you decide, or did you just say yes?](docs/images/hac-demo-poster.jpg)](https://youtu.be/-RP5xipnm7Y)
 
 ## What it does
 
