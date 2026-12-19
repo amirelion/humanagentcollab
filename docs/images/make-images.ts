@@ -1,9 +1,10 @@
 // Draws the pictures in the README with HAC's own card and control code, inside a
 // mock-up of the app. Run: bun docs/images/make-images.ts <folder>, then open each
 // page in a browser at 2x and save the element #w as docs/images/hac-<page>.png
-// (cards, four, one-way).
+// (cards, four, one-way, rank-allocate).
 const R=new URL('../../hooks/',import.meta.url).pathname
 const S=await import(R+'svg.ts'); const L=await import(R+'looks.ts'); const {shade}=await import(R+'shade.ts')
+const M=await import(R+'model.ts')
 const look=L.BUILT_IN.colorful, pal=look.palette
 const out=process.argv[2]
 const esc=(s:string)=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;')
@@ -33,10 +34,22 @@ pages['map']={w:500,html:`<h1>Customer pilot</h1>`+q('Where should this pilot si
 pages['one-way']={w:500,html:`<h1>Customer pilot</h1>`+q('Who receives the announcement email?','one','Claude suggests a small group: an email cannot be taken back.',`<div class="gray">Nothing chosen yet: hard to undo, so the pick is yours</div><div class="cards">${[
  {label:'Pilot customers only',icon:'target',summary:'Five people, all expecting it',meters:{risk:1},pick:85},
  {label:'All customers',icon:'megaphone',summary:'Maximum reach, questions from everyone',meters:{risk:5},risky:true}].map((o,i)=>card(o,i,false,false)).join('')}</div>`)+buttons(true)}
+// Ranking and split are text, buttons and a line of boxes (rank.tsx, allocate.tsx, drag.tsx): the answers and colors come from the mod, the layout is redrawn here.
+const made=(d:any)=>{const r=M.normalize({decisions:[d]},0,'r');if('error' in r)throw new Error(r.error);return r.request.decisions[0]}
+const rankD=made({kind:'rank',prompt:'What should we improve first?',items:[{id:'setup',label:'Easier setup',detail:'Two of five customers got stuck'},{id:'speed',label:'Faster answers',detail:'Nice to have, nobody complained'},{id:'alerts',label:'Fewer alerts',detail:'Mentioned in every call'},{id:'phone',label:'A phone version',detail:'Three customers asked for it'},{id:'reports',label:'Custom reports',detail:'One customer, can wait'}],recommendation:{value:['setup','alerts','phone','speed','reports'],confidence:75,reason:'Start where people stop.'}})
+const splitD=made({kind:'allocate',prompt:'How do we spend the 40 hours?',total:40,unit:'h',step:2,items:[{id:'fix',label:'Fixing what they report'},{id:'calls',label:'Customer calls'},{id:'report',label:'Writing the report'}],recommendation:{value:{fix:20,calls:12,report:8},confidence:70,reason:'Most of it on fixes.'}})
+const says=(d:any)=>`Claude's pick: ${M.valueText(d,d.recommendation.value)} · ${d.recommendation.confidence}% sure · ${d.recommendation.reason}`
+const dot=(d:any,id:string)=>{const i=d.items.findIndex((x:any)=>x.id===id);return (n:number)=>`<span style="color:${M.accent({id,label:d.items[i].label},n,pal)}">●</span>`}
+const small=(t:string,off=false)=>`<span class="btn${off?' d':''}" style="padding:6px 12px">${t}</span>`
+pages['rank']={w:500,html:q(rankD.prompt,'two',says(rankD),M.orderOf(rankD,rankD.recommendation.value).map((id:string,i:number,all:string[])=>{const it=rankD.items.find((x:any)=>x.id===id);return `<div class="row" style="align-items:flex-start;margin:14px 0">${small('↑',i===0)}${small('↓',i===all.length-1)}<div><b>${dot(rankD,id)(i)} ${i+1}. ${esc(it.label)}</b><p>${esc(it.detail)}</p></div></div>`}).join(''))+buttons(false)}
+const parts=M.partsOf(splitD,splitD.recommendation.value)
+pages['allocate']={w:500,html:q(splitD.prompt,'two',says(splitD),splitD.items.map((it:any,i:number)=>{const v=parts[it.id],c=M.accent({id:it.id,label:it.label},i,pal),w=256,at=7+(v/splitD.total)*(w-14);return `<div style="margin-top:12px;font-size:14.5px">${dot(splitD,it.id)(i)} ${esc(it.label)}<svg width="${w}" height="20" style="margin:4px 0"><rect x="7" y="8.5" width="${w-14}" height="3" fill="#D9D8D3"/><rect x="7" y="8.5" width="${at-7}" height="3" fill="${c}"/><circle cx="${at}" cy="10" r="7" fill="${c}"/></svg><div style="display:flex;gap:10px;align-items:center">${small('−')}<b>${v}h</b>${small('＋')}</div></div>`}).join('')+`<div class="val" style="color:#1B7A57;margin-top:14px">✓ Adds up to ${splitD.total}h</div>`)+buttons(false)}
 for(const [k,p] of Object.entries(pages)) await Bun.write(`${out}/${k}.html`,`<!doctype html><meta charset=utf8><style>${css.replace('WIDTH',String(p.w))}</style><div class="wrap" id="w"><div class="panel">${p.html}</div></div>`)
 const og=`<!doctype html><meta charset=utf8><style>${css}body{width:1200px;height:630px;overflow:hidden;display:flex;align-items:center;gap:44px;padding:0 56px;background:#F4F3EF}.t{width:430px}.t h2{font-size:46px;line-height:1.12;letter-spacing:-.02em}.t p{font-size:20px;color:#6b6a65;margin-top:18px;line-height:1.4}.g{display:grid;grid-template-columns:232px 300px;gap:18px;align-items:center}.b{background:#fff;border:1px solid #E3E1DA;border-radius:16px;padding:14px;display:flex;justify-content:center}</style>
 <div class="t"><h2>How should an AI agent ask you for a decision?</h2><p>Four things to design, and the agent patterns behind them</p></div><div class="g"><div style="display:grid;gap:14px">${[{label:'Five loyal customers',icon:'heart',pick:78},{label:'One large account',icon:'building',risky:true},{label:'New sign-ups',icon:'person'},{label:'Our own staff',icon:'home'}].map((o:any,i)=>S.head(o,{accent:pal[i%pal.length],isSelected:i===0,isFaded:false,...(o.pick?{pick:o.pick}:{}),isRisky:!!o.risky,isUsual:false},look).source).join('')}</div><div style="display:grid;gap:18px"><div class="b">${S.gauge(2/3,'7').source}</div><div class="b">${S.mapPicture({x:3,y:3},look)}</div></div></div>`
 await Bun.write(`${out}/og.html`,og)
 const strip=(k:string)=>pages[k].html.replace('<h1>Customer pilot</h1>','').replace(/<div class="btns"><span class="btn [pd]">Choose.*$/s,'')
-await Bun.write(`${out}/four.html`,`<!doctype html><meta charset=utf8><style>${css.replace('WIDTH','400')}.g4{display:grid;grid-template-columns:400px 400px;gap:20px;padding:24px;width:868px;align-items:stretch}.g4 .panel{box-shadow:none}</style><div class="g4" id="w">${['switches','slider','dial','map'].map(k=>`<div class="panel">${strip(k)}</div>`).join('')}</div><script>document.title=String(document.getElementById("w").offsetHeight)</script>`)
+const grid=(file:string,ks:string[])=>Bun.write(`${out}/${file}.html`,`<!doctype html><meta charset=utf8><style>${css.replace('WIDTH','400')}.g4{display:grid;grid-template-columns:400px 400px;gap:20px;padding:24px;width:868px;align-items:stretch}.g4 .panel{box-shadow:none}</style><div class="g4" id="w">${ks.map(k=>`<div class="panel">${strip(k)}</div>`).join('')}</div><script>document.title=String(document.getElementById("w").offsetHeight)</script>`)
+await grid('four',['switches','slider','dial','map'])
+await grid('rank-allocate',['rank','allocate'])
 console.log(Object.keys(pages).join(' '))

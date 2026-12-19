@@ -13,18 +13,22 @@ https://github.com/user-attachments/assets/2b0c9248-fb35-4a4b-afca-751b392817b7
 ## What it does
 
 - **Shows the options next to each other**, with the effort, cost and risk of each. Claude marks the one it would pick and says how sure it is.
-- **Fits the answer to the question.** "How much" is a slider or a dial, yes or no is a switch, and a balance between two things is a point on a map.
+- **Fits the answer to the question.** "How much" is a slider or a dial, yes or no is a switch, and a balance between two things is a point on a map. Priorities are a list you put in order, and a budget is split until it adds up.
 - **Asks differently when there is no way back.** When Claude marks a decision as hard to undo, nothing is selected in advance and there is no "Decide for me" or "Park for later" button. The same goes when the answer Claude would go with is an option it marked as risky.
 - **Keeps track of who decided**, you or Claude. You can reopen an old decision and change it.
 - **Draws Claude's own questions too.** When Claude asks a multiple-choice question with its built-in question box, HAC shows it as cards. You can turn this off under Settings.
 
 ## Examples
 
-The pictures on this page use a made-up example, a pilot of a new service. The cards and controls in them are drawn by HAC's own code, with [docs/images/make-images.ts](docs/images/make-images.ts).
+The pictures on this page use a made-up example, a pilot of a new service. The cards and controls in them are drawn with HAC's own code or redrawn to match it, by [docs/images/make-images.ts](docs/images/make-images.ts).
 
 **How much, yes or no, and where between two trade-offs.** Switches, a slider, a dial and a map:
 
 <img src="docs/images/hac-four-controls.png" alt="Four questions about the same pilot: switches for what is included from day one, a slider for how long the pilot runs, a dial for how much an assistant may do alone, and a map between speed and polish" width="868">
+
+**What comes first, and who gets how much.** A ranking you reorder with ↑ and ↓, and a budget split that counts only when it adds up:
+
+<img src="docs/images/hac-rank-allocate.png" alt="Two questions about the same pilot: a ranking of what to improve first, with up and down buttons, and 40 hours split between three kinds of work, with a line for each and a check that it adds up" width="868">
 
 **A decision that is hard to undo.** Nothing is chosen in advance, and the buttons that let Claude decide or park the question are gone:
 
@@ -62,6 +66,24 @@ cp -R humanagentcollab/antigravity ~/.gemini/config/plugins/hac
 Antigravity picks up `~/.gemini/config/plugins/hac` automatically. On your first decision, choose **Yes, and always allow** when prompted for `hac_hac/decide`. Then try it:
 
 > Ask me three questions about planning a team offsite, using visual controls.
+
+## Update
+
+**Claude Code:** run these in your terminal, then start a new session. Your decisions, looks and settings are kept.
+
+```bash
+claude plugin marketplace update humanagentcollab
+claude plugin update hac@humanagentcollab
+```
+
+**Google Antigravity:** run these where you cloned the repository:
+
+```bash
+git -C humanagentcollab pull
+cp -R humanagentcollab/antigravity/. ~/.gemini/config/plugins/hac/
+```
+
+The [changelog](CHANGELOG.md) says what is new.
 
 ## Use
 
