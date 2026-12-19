@@ -23,7 +23,9 @@ function draw(ctx: DrawCtx): RenderElement {
   const { Box, Button, Text, Svg } = ctx.el
   const { d, value, settings } = ctx
   const options = d.options ?? []
-  const picked = new Set<Json>(Array.isArray(value) ? value : value === undefined ? [] : [value])
+  // Only what is an option: a dismissed answer, or one in words, picks none.
+  const read = (v: Json | undefined): Json[] => (Array.isArray(v) ? v : [v]).filter((id): id is string => options.some(o => o.id === id))
+  const picked = new Set<Json>(read(value))
   const pick = d.recommendation?.value
   const isPick = (o: Option): boolean => (Array.isArray(pick) ? pick.includes(o.id) : pick === o.id)
   // Whether the surface draws what a Button holds (a card), or its label alone.
@@ -31,7 +33,7 @@ function draw(ctx: DrawCtx): RenderElement {
 
   const toggle = (o: Option): Promise<void> =>
     d.multi === true
-      ? ctx.set(picked.has(o.id) ? [...picked].filter(id => id !== o.id) : [...picked, o.id])
+      ? ctx.set(now => (read(now).includes(o.id) ? read(now).filter(id => id !== o.id) : [...read(now), o.id]))
       : ctx.set(o.id)
 
   const opened: RenderElement[] = []

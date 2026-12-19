@@ -22,7 +22,8 @@ import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { drawRequest } from './decision'
 import { dislikes, drawThumbs, feedbackSummary, loadFeedback } from './feedback'
-import { addEntries, entryLine, initialValue, live, matchesQuery, normalize, shapeOf, shownLine, snap, summarize, tally } from './model'
+import { exportMarkdown, logForClaude } from './export'
+import { addEntries, current, entryLine, initialValue, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
 import { drawPanel } from './panel'
 import { drawRecord } from './record'
 import { notes, section } from './prompt'
@@ -39,6 +40,7 @@ import {
   readRecord,
   loadSettings,
   projectKey,
+  projectName,
   savePatterns,
   saveSettings,
 } from './store'
@@ -135,7 +137,7 @@ type Outcome =
 async function currentNotes($: EngineInterface): Promise<string | undefined> {
   const settings = await read($, settingsAtom)
   if (!settings.enabled) return undefined
-  const record = live(await loadRecord($, await projectKey($)))
+  const record = current(await loadRecord($, await projectKey($)))
 
   return notes(settings, record.slice(0, 10), record.length, await loadPatterns($), dislikes(await loadFeedback($)))
 }
@@ -195,7 +197,7 @@ async function askPerson(
     return { kind: 'nobody' }
   }
 
-  const fresh: Pending = { request, draft: {}, notes: {}, open: [], other: {} }
+  const fresh: Pending = { request, draft: {}, notes: {}, assumptions: {}, open: [], other: {}, touched: [] }
   for (const d of request.decisions) {
     const start = initialValue(d)
     if (start !== undefined) fresh.draft[d.id] = start
@@ -316,13 +318,13 @@ export const register: Register = on => {
     await $.command.register({
       name: 'hac',
       description: 'HumanAgentCollab: visual decisions. Turn it on or off, open the record or settings',
-      argumentHint: '[on|off|settings|record|feedback|phone on|off|auto|text minimal|standard|full|tone 1-5]',
+      argumentHint: '[on|off|settings|record|export|feedback|phone on|off|auto|text minimal|standard|full|tone 1-5]',
     })
     await $.tool.register({
       name: 'decide',
       title: 'Decide',
       description:
-        'Ask the user to make one or more decisions with visual controls (option cards, switches, sliders, dials, a 2x2 map) instead of listing options in text. Waits for their answer and returns it, with who decided: the user, you (they pressed "Decide for me"), parked, typed or dismissed. Every answer is kept in the project\'s decision record.',
+        'Ask the user to make one or more decisions with visual controls (option cards, switches, sliders, dials, a 2x2 map, a ranking, a split of a budget) instead of listing options in text. Waits for their answer and returns it, with who decided: the user, you (they pressed "Decide for me"), parked, typed or dismissed. Every answer is kept in the project\'s decision record.',
       inputSchema: DECIDE_SCHEMA,
       isDeferred: false,
       isConcurrencySafe: true,
@@ -331,7 +333,7 @@ export const register: Register = on => {
       name: 'decisions',
       title: 'Decisions on record',
       description:
-        'Read the decisions the user already made in this project (newest first), with who decided, notes, and what was parked or superseded.',
+        'Read the decisions the user already made in this project (newest first), with who decided, notes, assumptions, and what was parked or superseded; or as a Markdown decision log to save or share.',
       inputSchema: DECISIONS_SCHEMA,
       // Loaded when Claude looks for it: most turns need neither this nor look.
       isDeferred: true,
@@ -421,19 +423,26 @@ export const register: Register = on => {
     toResult(await askPerson($, e as unknown as Record<string, unknown>, spareOf(next))),
   ).catch(() => ({ result: `Not shown\n${notShown('HAC ran into an error')}` }))
   on('tool.run', { tool: DECISIONS }, async ($, e) => {
-    const input = e as unknown as { query?: unknown; status?: unknown; limit?: unknown; feedback?: unknown }
+    const input = e as unknown as { query?: unknown; status?: unknown; limit?: unknown; feedback?: unknown; format?: unknown }
     if (input.feedback === true) {
       // Only this project's: the titles and prompts of other projects' questions stay with them.
       const key = await projectKey($)
 
       return { result: feedbackSummary((await loadFeedback($)).filter(f => f.project === key)) }
     }
-    const limit = typeof input.limit === 'number' && input.limit >= 1 ? Math.min(Math.floor(input.limit), 100) : 30
-    const lines = live(await loadRecord($, await projectKey($)))
+    const asked = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
+    const found = current(await loadRecord($, await projectKey($)))
       .filter(x => typeof input.status !== 'string' || x.status === input.status)
       .filter(x => typeof input.query !== 'string' || matchesQuery(x, input.query))
-      .slice(0, limit)
-      .map(entryLine)
+    if (input.format === 'markdown' && found.length > 0) {
+      const narrowed = [
+        ...(typeof input.status === 'string' ? [input.status] : []),
+        ...(typeof input.query === 'string' && input.query.trim() !== '' ? [`matching "${input.query.trim()}"`] : []),
+      ]
+
+      return { result: logForClaude(found, await projectName($), narrowed, asked, await $.clock.now()) }
+    }
+    const lines = found.slice(0, Math.min(asked ?? 30, 100)).map(entryLine)
 
     return { result: lines.length > 0 ? lines.join('\n') : 'No decisions on record match.' }
   }).catch(() => ({ result: 'HAC could not read the decision record just now. Try again later, or ask the user.' }))
@@ -602,6 +611,15 @@ export const register: Register = on => {
 
       return say(`HAC text level is ${value}.`)
     }
+    if (word === 'export') {
+      const list = current(await loadRecord($, await projectKey($)))
+      if (list.length === 0) return say('No decisions on record for this project yet.')
+      const log = exportMarkdown(list, await projectName($), await $.clock.now())
+      // Asked from the phone, a copy would land on the computer's clipboard: the log is shown instead.
+      const isCopied = e.origin.kind !== 'bridge' && (await $.ui.copy({ text: log }).catch(() => undefined))?.isCopied === true
+
+      return say(isCopied ? `Copied the decision log as Markdown (${list.length} decision${list.length === 1 ? '' : 's'}).` : log)
+    }
     if (word === 'feedback') return say(feedbackSummary(await loadFeedback($)))
     if (word === 'phone' && (value === 'on' || value === 'off' || value === 'auto')) {
       await saveSettings($, { phone: value })
@@ -623,7 +641,7 @@ export const register: Register = on => {
     await loadSettings($)
     if (!['', 'decide', 'settings', 'record', 'looks'].includes(word)) {
       return say(
-        `HAC does not know "${word}". Try /hac with nothing, decide, record, looks, settings, on, off, feedback, text minimal|standard|full, tone 1-5, or phone auto|on|off.`,
+        `HAC does not know "${word}". Try /hac with nothing, decide, record, looks, settings, export, on, off, feedback, text minimal|standard|full, tone 1-5, or phone auto|on|off.`,
       )
     }
     const tab: PanelView['tab'] = word === 'settings' || word === 'record' || word === 'looks' ? word : 'decide'
@@ -696,7 +714,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const settings = await read($, settingsAtom)
     if (!settings.enabled || e.props.hasSurvey) return next(e)
-    const parked = (await readRecord($, await projectKey($))).filter(x => x.status === 'parked').length
+    const parked = current(await readRecord($, await projectKey($))).filter(x => x.status === 'parked').length
     if (parked === 0) return next(e)
     const { Box, Button } = $.ui.resolve(e)
 
@@ -724,25 +742,40 @@ export const register: Register = on => {
     const isNumber = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
     const point = value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
     // A number for a scale, a point for a map: anything else is nobody's value.
-    const fit = (d: Decision): Json | undefined =>
-      shapeOf(d) === 'range' && isNumber(value)
+    // A split's strip names its item after the decision: `d1/i2`.
+    const [did, part] = typeof id === 'string' ? id.split('/') : []
+    const fit = (d: Decision, now: Json | undefined): Json | undefined => {
+      if (shapeOf(d) === 'allocation') {
+        return isNumber(value) && d.items?.some(i => i.id === part) === true
+          ? { ...partsOf(d, now), [part!]: snap({ ...d, min: 0, max: d.total ?? 100 }, value) }
+          : undefined
+      }
+      if (part !== undefined) return undefined
+
+      return shapeOf(d) === 'range' && isNumber(value)
         ? snap(d, value)
         : shapeOf(d) === 'point' && point !== undefined && isNumber(point.x) && isNumber(point.y)
           ? { x: snap(d, point.x), y: snap(d, point.y) }
           : undefined
+    }
     if (typeof reqId !== 'string' || typeof id !== 'string') return {}
     await update($, pendingAtom, list =>
       list.map(p => {
-        const d = p.request.reqId === reqId && p.answers === undefined ? p.request.decisions.find(x => x.id === id) : undefined
-        const fitted = d === undefined ? undefined : fit(d)
+        const d = p.request.reqId === reqId && p.answers === undefined ? p.request.decisions.find(x => x.id === did) : undefined
+        const fitted = d === undefined ? undefined : fit(d, p.draft[d.id])
 
-        return fitted === undefined ? p : { ...p, draft: { ...p.draft, [id]: fitted } }
+        return fitted === undefined ? p : { ...p, draft: { ...p.draft, [d!.id]: fitted }, touched: [...new Set([...p.touched, d!.id])] }
       }),
     )
     if ((await read($, panelAtom)).editing === reqId) {
-      const d = (await readRecord($, await projectKey($))).find(x => x.id === reqId)?.decision
-      const fitted = d !== undefined && d.id === id ? fit(d) : undefined
-      if (fitted !== undefined) await update($, panelAtom, v => (v.editing === reqId ? { ...v, draft: fitted } : v))
+      const entry = (await readRecord($, await projectKey($))).find(x => x.id === reqId)
+      if (entry !== undefined && entry.decision.id === did) {
+        await update($, panelAtom, v => {
+          const fitted = v.editing === reqId ? fit(entry.decision, v.draft ?? entry.value) : undefined
+
+          return fitted === undefined ? v : { ...v, draft: fitted }
+        })
+      }
     }
 
     return {}

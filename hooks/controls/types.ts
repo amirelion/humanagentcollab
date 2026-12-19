@@ -17,6 +17,8 @@ export type DrawCtx = {
   look: Look
   /** The cards whose detail is open, as `<decisionId>/<optionId>`. */
   open: readonly string[]
+  /** Whether what is shown is still what the question started on, the person having set nothing. */
+  isUntouched?: boolean
   /** The option the person usually goes for, when a leaning is clear. */
   hint?: string
   /** Where the person usually lands on a range like this one. */
@@ -25,7 +27,11 @@ export type DrawCtx = {
   pre?: string
   /** The id of the request being drawn, or of the entry being changed: what a drag surface posts back with. */
   reqId: string
-  set(value: Json): Promise<void>
+  /**
+   * Sets the value. One that builds on the value before it is given as a
+   * function of that: two presses before a redraw then both count.
+   */
+  set(next: Json | ((now: Json | undefined) => Json)): Promise<void>
   toggleOpen(key: string): Promise<void>
 }
 

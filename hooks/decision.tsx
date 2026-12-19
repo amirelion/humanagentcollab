@@ -7,7 +7,7 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { lookFor } from './looks'
-import { hintFor, isAnswered, usualSpot, valueText } from './model'
+import { hintFor, isAnswered, leftOf, missingText, shapeOf, usualSpot, valueText } from './model'
 
 const pendingAtom = atom({ plugin: 'hac', key: 'pending' } as const, NO_PENDING, PENDING_SHAPE)
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
@@ -21,6 +21,8 @@ const OTHER = 'other'
 // What is being typed into a request's note box, by request: the person may
 // press Choose without pressing Enter in the box first.
 const typing = new Map<string, string>()
+// The same for what they are betting on, by request and then by decision.
+const betting = new Map<string, Record<string, string>>()
 
 // A function declaration, as the loader follows `$` across files only into one.
 function patch($: EngineInterface, reqId: string, change: (p: Pending) => Pending): Promise<unknown> {
@@ -37,12 +39,22 @@ export function isRiskyChoice(d: Decision, value: Json | undefined): boolean {
   return (d.options ?? []).some(o => ids.includes(o.id) && (o.risky === true || (o.meters?.risk ?? 0) >= 4))
 }
 
+/** Whether only the person may settle this: hard to undo, or Claude's pick or default is a risky option. */
+export function isGuarded(d: Decision): boolean {
+  return d.door === 'one-way' || isRiskyChoice(d, d.recommendation?.value) || isRiskyChoice(d, d.default)
+}
+
+// Whether nothing has been set yet. A split half given out is no answer, but it is no longer untouched.
+const isUntouched = (d: Decision, v: Json | undefined): boolean =>
+  shapeOf(d) === 'allocation' ? leftOf(d, v) === (d.total ?? 100) : !isAnswered(d, v)
+
 /**
  * Ends a request with these answers. Closing the request's pane is what hands
  * them to the `decide` call, which waits on that pane (see `runDecide`).
  */
 export async function settle($: EngineInterface, reqId: string, answers: Answer[]): Promise<void> {
   typing.delete(reqId)
+  betting.delete(reqId)
   await patch($, reqId, p => (p.answers === undefined ? { ...p, answers } : p))
   await $.ui.close({ id: paneFor(reqId), value: answers })
 }
@@ -90,10 +102,23 @@ export async function drawRequest(
   const isTwoWay = all.every(d => d.door !== 'one-way')
   const note = (): string => (typing.get(reqId) ?? pending.notes['*'] ?? '').trim()
 
+  const betOn = (d: Decision): string => betting.get(reqId)?.[d.id] ?? pending.assumptions[d.id] ?? ''
+
+  // The answers with what the person wrote beside them: one note for the whole
+  // request, on its first answer, and an assumption for each guarded decision.
   const withNote = (answers: Answer[]): Answer[] => {
     const text = note()
 
-    return text === '' ? answers : answers.map((a, i) => (i === 0 ? { ...a, note: capped(text) } : a))
+    return answers.map((a, i) => {
+      const d = all.find(x => x.id === a.id)
+      const bet = d !== undefined && isGuarded(d) ? betOn(d).trim() : ''
+
+      return {
+        ...a,
+        ...(i === 0 && text !== '' ? { note: capped(text) } : {}),
+        ...(bet === '' ? {} : { assumption: capped(bet) }),
+      }
+    })
   }
 
   // At minimal text a decision's own words are left out: More brings them back,
@@ -133,7 +158,7 @@ export async function drawRequest(
           ) : (
             doorBadge(el, d)
           ),
-          d.door === 'one-way' && !isAnswered(d, pending.draft[d.id]) ? (
+          d.door === 'one-way' && isUntouched(d, pending.draft[d.id]) ? (
             <Text size="caption" dimColor wrap="wrap">
               Nothing chosen yet: hard to undo, so the pick is yours
             </Text>
@@ -168,13 +193,39 @@ export async function drawRequest(
             ...(hint === undefined ? {} : { hint }),
             ...(usual === undefined ? {} : { usual }),
             reqId,
-            set: async (value: Json) => {
-              await patch($, reqId, p => ({ ...p, draft: { ...p.draft, [d.id]: value } }))
+            isUntouched: !pending.touched.includes(d.id),
+            set: async next => {
+              await patch($, reqId, p => {
+                const was = p.draft[d.id]
+                const value = typeof next === 'function' ? next(was) : next
+                // An arrow pressed at the end of a list moves nothing, and so settles nothing.
+                const isSame = JSON.stringify(value) === JSON.stringify(was)
+
+                return {
+                  ...p,
+                  draft: { ...p.draft, [d.id]: value },
+                  touched: isSame || p.touched.includes(d.id) ? p.touched : [...p.touched, d.id],
+                }
+              })
             },
             toggleOpen: async (key: string) => {
               await patch($, reqId, p => ({ ...p, open: toggled(p.open, key) }))
             },
           }),
+          isGuarded(d) ? (
+            <Input
+              key={`${pre}assume-${d.id}`}
+              label="What assumption are we betting on? (optional)"
+              placeholder="If this turns out wrong, look at the choice again"
+              submitLabel="Keep"
+              value={betOn(d)}
+              onInput={value => void betting.set(reqId, { ...betting.get(reqId), [d.id]: value })}
+              onSubmit={value => {
+                betting.set(reqId, { ...betting.get(reqId), [d.id]: value })
+                void patch($, reqId, p => ({ ...p, assumptions: { ...p.assumptions, [d.id]: value } }))
+              }}
+            />
+          ) : undefined,
         )}
       </Box>
     )
@@ -183,8 +234,16 @@ export async function drawRequest(
   const choose = async (): Promise<void> => {
     const fresh = (await read($, pendingAtom)).find(p => p.request.reqId === reqId)
     if (fresh === undefined) return
-    if (!all.every(d => isAnswered(d, fresh.draft[d.id]))) {
-      $.ui.toast(all.length === 1 ? 'Pick an option first' : 'Pick an option for each question first')
+    const open = all.find(d => !isAnswered(d, fresh.draft[d.id]))
+    if (open !== undefined) {
+      const isSplit = shapeOf(open) === 'allocation'
+      $.ui.toast(
+        all.length === 1
+          ? missingText(open)
+          : isSplit
+            ? `${open.prompt}: ${missingText(open)}`
+            : 'Pick an option for each question first',
+      )
 
       return
     }

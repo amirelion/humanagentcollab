@@ -2,7 +2,7 @@
 
 **See and click an AI agent's questions instead of reading and typing.**
 
-HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App plugin for **Google Antigravity**. When the agent needs a decision from you, it shows the question as cards, a slider, a dial, switches or a map. You answer with a click, and HAC keeps a record of who decided what.
+HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App plugin for **Google Antigravity**. When the agent needs a decision from you, it shows the question as cards, a slider, a dial, switches, a map, a ranking or a split of a budget. You answer with a click, and HAC keeps a record of who decided what.
 
 <img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option marked, and Claude's pick marked with how sure it is" width="556">
 
@@ -74,9 +74,12 @@ Claude uses HAC by itself when it has options for you to choose from. These comm
 | `/hac` | Opens the panel: current question, record, looks and settings |
 | `/hac off` and `/hac on` | Turns HAC off or on |
 | `/hac record` | Shows the decisions made in this project |
+| `/hac export` | Copies this project's decisions as a Markdown log |
 | `/hac looks` | Changes the colors |
 | `/hac text minimal`, `standard` or `full` | Sets how much text the cards show |
 | `/hac tone 1` to `5` | Sets how playful the questions are, from plain to comedy |
+
+Claude can also ask you to **rank** priorities (move items with ↑ and ↓) or to **allocate** a budget or 100% between things (it counts only when the parts add up). When a choice is hard to undo or Claude's pick is risky, you can note the assumption you are betting on; it is kept with the decision and in the exported log.
 
 ### In Google Antigravity
 
@@ -92,8 +95,8 @@ The [guide](docs/guide.md) covers the controls, [the settings](docs/guide.md#set
 
 ## What it stores, and where
 
-- **On your computer:** your settings, your looks, your decisions with their notes, and your feedback. In Claude Code they are kept in `~/.claude/plugins/store/` in a file starting with `hac_`. In Antigravity they are kept in the plugin's local data directory (`${PLUGIN_DATA}/hac-store.json`).
-- **What Claude sees:** your answers and notes, recent decisions in the project, a short summary of how you tend to decide (for example, how often you follow its pick), and the reasons you gave when you disliked how a question was asked. These become part of your conversation with Claude. You can turn the summary off under Settings.
+- **On your computer:** your settings, your looks, your decisions with their notes and assumptions, and your feedback. In Claude Code they are kept in `~/.claude/plugins/store/` in a file starting with `hac_`. In Antigravity they are kept in the plugin's local data directory (`${PLUGIN_DATA}/hac-store.json`).
+- **What Claude sees:** your answers, notes and assumptions, recent decisions in the project, a short summary of how you tend to decide (for example, how often you follow its pick), and the reasons you gave when you disliked how a question was asked. These become part of your conversation with Claude. You can turn the summary off under Settings.
 - **Nothing else is sent.** HAC has no server, analytics or tracking.
 - **How much:** in Claude Code, all records together are kept under about 3 MB. In Antigravity, the limit is 300 decisions. Past the limit, the oldest decisions are trimmed, and parked ones and each project's newest 20 are kept.
 

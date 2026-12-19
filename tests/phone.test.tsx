@@ -130,3 +130,24 @@ test('a slider asked from the phone that the box cannot ask tells Claude to use 
   expect(got.result).toMatch(/phone/)
   expect(got.result).toMatch(/AskUserQuestion/)
 })
+
+test('a ranking and a split handed over come back as an order and as parts, typed ones too', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  await typed($, 'bridge')
+  const items = [{ id: 'a', label: 'Ads' }, { id: 'b', label: 'Events' }]
+  const both = {
+    title: 'Plan',
+    decisions: [
+      { kind: 'rank', prompt: 'Which first?', items },
+      { kind: 'allocate', prompt: 'How much each?', items, door: 'one-way', recommendation: { value: { a: 70, b: 30 } } },
+    ],
+  }
+  const first = await (await ask($, w, both)).call
+  const questions = handed(first.result)
+
+  expect(questions[0]!.options.map(o => o.label)).toEqual(['1, 2', '2, 1'])
+  expect(questions[1]!.options[0]).toEqual({ label: '70% / 30%', description: "★ Claude's pick. Split as Claude would" })
+  await (await askBox($, w, questions)).call
+  expect(record(w).map(e => e.value)).toEqual([{ a: 70, b: 30 }, ['a', 'b']])
+})

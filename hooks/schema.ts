@@ -38,7 +38,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           id: { type: 'string' },
           kind: {
             type: 'string',
-            description: `Which control to draw: ${Object.keys(SHAPES).join(', ')}. Left out, it follows what you supply (options: cards; items: switches; min and max: slider).`,
+            description: `Which control to draw: ${Object.keys(SHAPES).join(', ')}. Left out, it follows what you supply (options: cards; items: switches; min and max: slider), so name rank and allocate yourself.`,
           },
           prompt: { type: 'string', description: 'The question, in a few words.' },
           detail: { type: 'string', description: 'Optional: what the person should know before choosing.' },
@@ -49,7 +49,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           },
           recommendation: {
             type: 'object',
-            description: 'Your pick: `value` as the control gives it (an option label or id; a list for multi; a number; {x, y}; {itemId: true|false}).',
+            description: 'Your pick: `value` as the control gives it (an option label or id; a list for multi; a number; {x, y}; {itemId: true|false} for switches; a list of item ids or exact labels, first to last, for rank (one that fits no item drops the pick); {itemId: number} adding up to `total` for allocate, or it is dropped).',
             properties: { value: {}, confidence: { type: 'number', description: '0 to 100.' }, reason: { type: 'string', description: 'One line.' } },
           },
           default: { description: 'What you will go on with if the person parks this decision. Same form as recommendation.value.' },
@@ -58,13 +58,14 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           multi: { type: 'boolean', description: 'For cards: several options may be picked.' },
           items: {
             type: 'array',
-            description: 'For switches: the yes/no calls.',
+            description: 'For switches: the yes/no calls. For rank: the 2 to 12 things to put in order. For allocate: the 2 to 12 buckets that share the total.',
             items: { type: 'object', required: ['label'], properties: { id: { type: 'string' }, label: { type: 'string' }, detail: { type: 'string' } } },
           },
           min: { type: 'number' },
           max: { type: 'number' },
-          step: { type: 'number' },
-          unit: { type: 'string', description: 'Shown after the number: %, h, $.' },
+          step: { type: 'number', description: 'How much one press changes. Left out: a tenth of a slider or dial; for allocate, 5 for a total of 100 and a round step that fits any other total, which can be a fraction, so give 1 for things that cannot be cut up.' },
+          total: { type: 'number', description: 'For allocate: what the parts must add up to; default 100.' },
+          unit: { type: 'string', description: 'Shown after the number: %, h, $. For allocate it is % when left out, so give it with any other total.' },
           minLabel: { type: 'string', description: 'What the low end means.' },
           maxLabel: { type: 'string', description: 'What the high end means.' },
           xLabel: { type: 'string', description: 'For map2x2: the horizontal axis.' },
@@ -97,9 +98,10 @@ export const LOOK_SCHEMA: Record<string, unknown> = {
 export const DECISIONS_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
-    query: { type: 'string', description: 'Optional words to look for in the titles, prompts and notes.' },
+    query: { type: 'string', description: 'Optional words to look for in the titles, prompts, notes and assumptions.' },
     status: { type: 'string', enum: ['decided', 'parked', 'dismissed', 'superseded'], description: 'Optional: only entries in this state.' },
-    limit: { type: 'number', description: 'How many to return, newest first; default 30.' },
+    limit: { type: 'number', description: 'How many to return, newest first; default 30, or as markdown all that fit in about 40,000 characters.' },
+    format: { type: 'string', enum: ['lines', 'markdown'], description: 'markdown returns a decision log to save or share: a table, then the notes, assumptions and revisions. Default lines.' },
     feedback: { type: 'boolean', description: "True returns instead the user's likes and dislikes of how HAC asked in this project: the counts, the reasons, the last dislikes." },
   },
 }
