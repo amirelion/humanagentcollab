@@ -594,6 +594,7 @@ html, body {
   background: var(--hac-bg);
 }
 .hac-rec-footer { margin-top: 12px; text-align: right; }
+.hac-clear-ask { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; font-size: 12.5px; }
 
 .hac-look-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .hac-look-card {

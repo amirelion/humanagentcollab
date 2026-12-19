@@ -37,6 +37,10 @@ Then try it:
 
 > Ask me three questions about planning a team offsite, using visual controls.
 
+## Your data
+
+Everything is in `${PLUGIN_DATA}/hac-store.json`. The record holds 300 decisions; past that the oldest go first, but parked ones and each project's newest 20 stay. If the file can't be read, HAC starts a new one and keeps the old one next to it as `hac-store.damaged-….json`, so you can repair it. **Clear all records** deletes those copies too; clearing one project does not.
+
 ## Rebuild from source (for contributors)
 
 Requires [Bun](https://bun.sh):
@@ -45,6 +49,12 @@ Requires [Bun](https://bun.sh):
 cd antigravity
 bun install
 bun run build
+```
+
+Then run the tests, which use the built server (Node.js 18+):
+
+```bash
+npm test
 ```
 
 ## Difference from the Claude Code mod

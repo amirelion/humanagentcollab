@@ -3,6 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps/app-with-deps'
+import { isGuarded } from '../../server/guard'
 import { ICONS, iconFor } from '../../server/icons'
 import type {
   Answer,
@@ -63,6 +64,8 @@ let editingEntryId: string | null = null
 let dislikingEntryId: string | null = null
 let selectedDislikeReasons: Set<string> = new Set()
 let exportPreviewMd: string | null = null
+// The project whose record is about to be cleared, once Clear was pressed: the next press says yes or no.
+let clearingProject: string | null = null
 
 let creatingLook = false
 let lookDraftName = ''
@@ -113,16 +116,6 @@ function shapeOf(d: Decision): 'options' | 'items' | 'range' | 'point' | 'order'
   if (d.kind === 'rank') return 'order'
   if (d.kind === 'allocate') return 'allocation'
   return 'options'
-}
-
-function isRiskyVal(d: Decision, val: Json | undefined): boolean {
-  if (shapeOf(d) !== 'options' || !d.options || val === undefined) return false
-  const ids = Array.isArray(val) ? val : [val]
-  return ids.some(id => d.options?.find(o => o.id === id)?.risky === true)
-}
-
-function isGuarded(d: Decision): boolean {
-  return d.door === 'one-way' || isRiskyVal(d, d.recommendation?.value) || isRiskyVal(d, d.default)
 }
 
 function snap(d: Decision, n: number): number {
@@ -592,6 +585,12 @@ function renderControlFor(d: Decision, look: Look, readonly: boolean): string {
   return renderMap2x2Control(d, look, readonly)
 }
 
+function renderDoorLine(d: Decision): string {
+  if (d.door === 'one-way') return `<div class="hac-door-line oneway">One-way door · hard to undo</div>`
+  if (isGuarded(d)) return `<div class="hac-door-line oneway">Two-way door · but the agent's pick is risky</div>`
+  return `<div class="hac-door-line twoway">Two-way door · easy to change later</div>`
+}
+
 function renderDecisionBlock(d: Decision, look: Look, readonly: boolean): string {
   const guarded = isGuarded(d)
   const by = draftBy[d.id]
@@ -601,9 +600,7 @@ function renderDecisionBlock(d: Decision, look: Look, readonly: boolean): string
   const canDecideForMe = !guarded && d.recommendation !== undefined
   const canPark = !guarded && (d.default !== undefined || d.recommendation !== undefined)
 
-  const doorLine = guarded
-    ? `<div class="hac-door-line oneway">One-way door · hard to undo</div>`
-    : `<div class="hac-door-line twoway">Two-way door · easy to change later</div>`
+  const doorLine = renderDoorLine(d)
 
   const recLine = d.recommendation
     ? `<div class="hac-rec-line"><span style="color:${look.pick}">★</span> ${
@@ -630,7 +627,7 @@ function renderDecisionBlock(d: Decision, look: Look, readonly: boolean): string
         <div class="hac-decision-prompt">${esc(d.prompt)}</div>
         ${doorLine}
         ${recLine}
-        ${guarded && !readonly && !isDecisionReady(d) ? `<div class="hac-guard-note">Nothing chosen yet: hard to undo, so the pick is yours</div>` : ''}
+        ${guarded && !readonly && !isDecisionReady(d) ? `<div class="hac-guard-note">Nothing chosen yet: ${d.door === 'one-way' ? 'hard to undo' : 'a risky option is in play'}, so the pick is yours</div>` : ''}
         ${d.detail ? `<p class="hac-decision-detail">${esc(d.detail)}</p>` : ''}
       </div>
 
@@ -779,10 +776,7 @@ function renderRecordTab(look: Look): string {
     .map(e => {
       const isEditing = editingEntryId === e.id
       const editDec: Decision = { ...e.decision, id: editDidFor(e.id) }
-      const guarded = isGuarded(e.decision)
-      const doorLine = guarded
-        ? `<div class="hac-door-line oneway">One-way door · hard to undo</div>`
-        : `<div class="hac-door-line twoway">Two-way door · easy to change later</div>`
+      const doorLine = renderDoorLine(e.decision)
       const recLine = e.decision.recommendation?.reason
         ? `<div class="hac-rec-line"><span style="color:${look.pick}">★</span> ${esc(e.decision.recommendation.reason)}</div>`
         : ''
@@ -860,7 +854,24 @@ function renderRecordTab(look: Look): string {
     <div class="hac-rec-list">
       ${rows || `<div class="hac-empty">No matching decisions.</div>`}
     </div>
-    ${all.length > 0 ? `<div class="hac-rec-footer"><button type="button" class="hac-pill-btn danger" data-action="clear-record">${recordProject === '__all__' ? 'Clear all records' : `Clear "${esc(recordProject)}"`}</button></div>` : ''}
+    ${renderClear(all)}
+  `
+}
+
+function renderClear(all: Entry[]): string {
+  const count = all.filter(e => recordProject === '__all__' || (e.project || 'default') === recordProject).length
+  if (count === 0) return ''
+  const isAll = recordProject === '__all__'
+  if (clearingProject !== recordProject) {
+    return `<div class="hac-rec-footer"><button type="button" class="hac-pill-btn danger" data-action="ask-clear">${isAll ? 'Clear all records' : `Clear "${esc(recordProject)}"`}</button></div>`
+  }
+  const what = `${count === 1 ? 'the 1 decision' : `all ${count} decisions`} on record ${isAll ? 'in every project' : `for "${esc(recordProject)}"`}`
+  return `
+    <div class="hac-rec-footer hac-clear-ask" role="alert">
+      <span>Delete ${what}, with notes and feedback? This cannot be undone.</span>
+      <button type="button" class="hac-pill-btn" data-action="keep-record">Keep</button>
+      <button type="button" class="hac-pill-btn danger" data-action="clear-record">Delete</button>
+    </div>
   `
 }
 
@@ -1194,6 +1205,7 @@ function wireInteractiveInputs(): void {
   if (projSelect) {
     projSelect.addEventListener('change', () => {
       recordProject = projSelect.value
+      clearingProject = null
       exportPreviewMd = null
       render()
     })
@@ -1449,6 +1461,7 @@ document.addEventListener('click', async ev => {
   }
   if (action === 'set-tab') {
     activeTab = target.dataset.tab as typeof activeTab
+    clearingProject = null
     render()
     void refreshState()
     return
@@ -1698,10 +1711,18 @@ document.addEventListener('click', async ev => {
     return
   }
   if (action === 'clear-record') {
-    await callServer('app_clear_record', { project: recordProject })
+    if (clearingProject !== recordProject) return
+    clearingProject = null
+    const res = await callServer('app_clear_record', { project: recordProject })
+    if (!res) return
     exportPreviewMd = null
     render()
     showToast('Record cleared')
+    return
+  }
+  if (action === 'ask-clear' || action === 'keep-record') {
+    clearingProject = action === 'ask-clear' ? recordProject : null
+    render()
     return
   }
   if (action === 'rate') {

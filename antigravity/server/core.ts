@@ -216,6 +216,7 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 const MAX_ENTRIES = 300
+const KEEP_NEWEST = 20
 const FULL_ENTRIES = 100
 const MAX_DECISIONS = 12
 const MAX_OPTIONS = 12
@@ -544,20 +545,6 @@ export function normalize(input: unknown, now: number, reqId: string, defaultPro
   }
 }
 
-export function isRiskyValue(d: Decision, val: Json | undefined): boolean {
-  if (shapeOf(d) !== 'options' || !d.options || val === undefined) return false
-  const ids = Array.isArray(val) ? val : [val]
-  return ids.some(id => d.options?.find(o => o.id === id)?.risky === true)
-}
-
-export function isGuarded(d: Decision): boolean {
-  return (
-    d.door === 'one-way' ||
-    isRiskyValue(d, d.recommendation?.value) ||
-    isRiskyValue(d, d.default)
-  )
-}
-
 export function quoted(str: string, max = 300): string {
   const flat = str.replace(/\s+/g, ' ').trim()
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
@@ -708,6 +695,31 @@ function slim(e: Entry): Entry {
 const statusOf = (by: By): Entry['status'] =>
   by === 'parked' ? 'parked' : by === 'dismissed' ? 'dismissed' : 'decided'
 
+/**
+ * Keeps the record to MAX_ENTRIES, oldest first: removed entries, then replaced
+ * ones, then the rest. Parked entries and each project's newest 20 always stay.
+ */
+function trimEntries(list: Entry[]): Entry[] {
+  const over = list.length - MAX_ENTRIES
+  if (over <= 0) return list
+  const seen = new Map<string, number>()
+  const kept = new Set<string>()
+  for (const e of [...list].sort((a, b) => b.at - a.at)) {
+    const n = (seen.get(e.project) ?? 0) + 1
+    seen.set(e.project, n)
+    if (n <= KEEP_NEWEST || e.status === 'parked') kept.add(e.id)
+  }
+  const rank = (e: Entry): number => (e.status === 'removed' ? 0 : e.status === 'superseded' ? 1 : 2)
+  const drop = new Set(
+    list
+      .filter(e => !kept.has(e.id))
+      .sort((a, b) => rank(a) - rank(b) || a.at - b.at)
+      .slice(0, over)
+      .map(e => e.id),
+  )
+  return list.filter(e => !drop.has(e.id))
+}
+
 export function addEntries(list: Entry[], request: Request, answers: Answer[], now: number): Entry[] {
   let next = list.reduce((max, e) => Math.max(max, Number(/^e(\d+)$/.exec(e.id)?.[1] ?? 0)), 0) + 1
   let out = list
@@ -740,7 +752,7 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
       ),
     ]
   }
-  return out.slice(0, MAX_ENTRIES).map((e, i) => (i < FULL_ENTRIES ? e : slim(e)))
+  return trimEntries(out).map((e, i) => (i < FULL_ENTRIES ? e : slim(e)))
 }
 
 export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
@@ -866,17 +878,90 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
   return lines.join('\n')
 }
 
+const LOCK_WAIT_MS = 5000
+const LOCK_STALE_MS = 3000
+
 export class HacStore {
   private filePath: string
-  constructor(dataDir: string) {
+  private lockPath: string
+  constructor(private dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true })
     this.filePath = path.join(dataDir, 'hac-store.json')
+    this.lockPath = path.join(dataDir, 'hac-store.lock')
+  }
+
+  /**
+   * Runs `work` while no other server process reads or writes the store, so a
+   * change is made on top of the latest data. `work` must not be async.
+   */
+  locked<T>(work: () => T): T {
+    const mine = `${process.pid}-${Math.random().toString(36).slice(2)}`
+    const giveUpAt = Date.now() + LOCK_WAIT_MS
+    for (;;) {
+      try {
+        fs.writeFileSync(this.lockPath, mine, { flag: 'wx' })
+        break
+      } catch (err) {
+        // Windows answers EPERM or EACCES for a lock that is just being deleted.
+        const code = (err as NodeJS.ErrnoException).code
+        if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES') throw err
+        if (Date.now() > giveUpAt) throw new Error(`HAC could not get hold of its data file (${code}). Try again.`)
+        this.dropStaleLock()
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5)
+      }
+    }
+    try {
+      return work()
+    } finally {
+      try {
+        if (fs.readFileSync(this.lockPath, 'utf8') === mine) fs.unlinkSync(this.lockPath)
+      } catch {
+        // Already gone, or it goes stale and the next caller drops it.
+      }
+    }
+  }
+
+  /** Drops a lock whose process died: work under it takes milliseconds. */
+  private dropStaleLock(): void {
+    try {
+      if (Date.now() - fs.statSync(this.lockPath).mtimeMs > LOCK_STALE_MS) fs.unlinkSync(this.lockPath)
+    } catch {
+      // Another process released or dropped it first.
+    }
+  }
+
+  /** Copies of data files that could not be read, kept for the user to repair. */
+  damagedCopies(): string[] {
+    return fs.readdirSync(this.dataDir).filter(f => /^hac-store\.damaged-.*\.json$/.test(f)).sort()
+  }
+
+  clearDamagedCopies(): void {
+    for (const f of this.damagedCopies()) fs.unlinkSync(path.join(this.dataDir, f))
+  }
+
+  private parsed(): Partial<StoreData> | undefined {
+    let raw: string
+    try {
+      raw = fs.readFileSync(this.filePath, 'utf8')
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      // Unreadable for now is not empty: going on would save over the record.
+      throw err
+    }
+    try {
+      const data: unknown = JSON.parse(raw)
+      if (isObject(data)) return data as Partial<StoreData>
+    } catch {
+      // Damaged: set aside below.
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+    fs.renameSync(this.filePath, path.join(this.dataDir, `hac-store.damaged-${stamp}.json`))
+    return undefined
   }
 
   read(): StoreData {
-    try {
-      const raw = fs.readFileSync(this.filePath, 'utf8')
-      const parsed = JSON.parse(raw) as Partial<StoreData>
+    const parsed = this.parsed()
+    if (parsed !== undefined) {
       const entries = (Array.isArray(parsed.entries) ? parsed.entries : []).map(e => ({
         ...e,
         project: e.project || 'default',
@@ -898,14 +983,13 @@ export class HacStore {
         entries,
         patterns: { ...NO_PATTERNS, ...(parsed.patterns ?? {}), sliders: { ...(parsed.patterns?.sliders ?? {}) } },
       }
-    } catch {
-      return {
-        version: 1,
-        settings: { ...DEFAULT_SETTINGS, themes: {} },
-        requests: {},
-        entries: [],
-        patterns: { ...NO_PATTERNS, sliders: {} },
-      }
+    }
+    return {
+      version: 1,
+      settings: { ...DEFAULT_SETTINGS, themes: {} },
+      requests: {},
+      entries: [],
+      patterns: { ...NO_PATTERNS, sliders: {} },
     }
   }
 
