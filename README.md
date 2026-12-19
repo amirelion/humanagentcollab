@@ -2,7 +2,7 @@
 
 **See and click an AI agent's questions instead of reading and typing.**
 
-HumanAgentCollab is an add-on (a "mod") for Claude Code. When Claude needs a decision from you, it shows the question as cards, a slider, a dial, switches or a map. You answer with a click, and HAC keeps a record of who decided what.
+HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App plugin for **Google Antigravity**. When the agent needs a decision from you, it shows the question as cards, a slider, a dial, switches or a map. You answer with a click, and HAC keeps a record of who decided what.
 
 <img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option marked, and Claude's pick marked with how sure it is" width="556">
 
@@ -32,6 +32,8 @@ The pictures on this page use a made-up example, a pilot of a new service. The c
 
 ## Install
 
+### Claude Code
+
 You need Claude Code 2.1.339 or later. Type this in a Claude Code session:
 
 ```
@@ -48,7 +50,22 @@ Then start a new session and try it:
 
 > Ask me three questions about planning a team offsite, using visual controls.
 
+### Google Antigravity
+
+Requires **Node.js 18+** (`node` on your `PATH`). No build step is needed; the server and UI are pre-bundled under [`antigravity/`](antigravity/README.md):
+
+```bash
+git clone https://github.com/amirelion/humanagentcollab.git
+cp -R humanagentcollab/antigravity ~/.gemini/config/plugins/hac
+```
+
+Antigravity picks up `~/.gemini/config/plugins/hac` automatically. On your first decision, choose **Yes, and always allow** when prompted for `hac_hac/decide`. Then try it:
+
+> Ask me three questions about planning a team offsite, using visual controls.
+
 ## Use
+
+### In Claude Code
 
 Claude uses HAC by itself when it has options for you to choose from. These commands change how it behaves:
 
@@ -61,22 +78,34 @@ Claude uses HAC by itself when it has options for you to choose from. These comm
 | `/hac text minimal`, `standard` or `full` | Sets how much text the cards show |
 | `/hac tone 1` to `5` | Sets how playful the questions are, from plain to comedy |
 
-The [guide](docs/guide.md) covers the controls, [the settings](docs/guide.md#settings) (tone included), the record, making your own look, and using HAC when you write from a phone.
+### In Google Antigravity
+
+Antigravity uses HAC automatically whenever it has concrete options, trade-offs, priorities or allocations for you to decide. You can open the full 4-tab panel (**Decide**, **Record**, **Looks**, **Settings**) in three places:
+
+- **Inline in chat**, whenever the agent calls `decide`
+- **Side pane**, via the **`+` menu → HAC** (changing a past decision here can also notify the active conversation)
+- **Left sidebar**, via **HAC** for a full-screen view across projects
+
+You can also ask in plain language: *"Show my HAC decision record"*, *"Export my decisions as Markdown"*, *"Set HAC tone to 4"*, *"Set HAC text to minimal"*, *"Create a warm sunset look for HAC"*, or *"Turn HAC off"*.
+
+The [guide](docs/guide.md) covers the controls, [the settings](docs/guide.md#settings) (tone included), the record, making your own look, [using HAC in Google Antigravity](docs/guide.md#using-hac-in-google-antigravity), and using HAC when you write from a phone.
 
 ## What it stores, and where
 
-- **On your computer:** your settings, your looks, your decisions with their notes, and your feedback. They are kept in Claude Code's plugin storage, `~/.claude/plugins/store/`, in a file whose name starts with `hac_`.
+- **On your computer:** your settings, your looks, your decisions with their notes, and your feedback. In Claude Code they are kept in `~/.claude/plugins/store/` in a file starting with `hac_`. In Antigravity they are kept in the plugin's local data directory (`${PLUGIN_DATA}/hac-store.json`).
 - **What Claude sees:** your answers and notes, recent decisions in the project, a short summary of how you tend to decide (for example, how often you follow its pick), and the reasons you gave when you disliked how a question was asked. These become part of your conversation with Claude. You can turn the summary off under Settings.
 - **Nothing else is sent.** HAC has no server, analytics or tracking.
 - **How much:** all records together are kept under about 3 MB. Past that, the oldest decisions are trimmed, and parked ones and each project's newest 20 are kept.
 
 ## Turn it off or remove it
 
-`/hac off` pauses it. To remove it:
+In Claude Code, `/hac off` pauses it. To remove it:
 
 ```
 /plugin uninstall hac
 ```
+
+In Antigravity, toggle **HAC** off on its plugin page (**Plugins → Installed → HAC**), or remove `~/.gemini/config/plugins/hac` to uninstall it.
 
 To erase one project's decisions, press **Clear this project's record** on the Record tab. To erase everything HAC saved, delete the file starting with `hac_` in the folder above.
 
