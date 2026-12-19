@@ -1,0 +1,16 @@
+{
+  "name": "humanagentcollab-antigravity",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "HumanAgentCollab (HAC) MCP App plugin for Google Antigravity and MCP Apps hosts.",
+  "scripts": {
+    "build:ui": "bun run ./ui/build.ts",
+    "build:server": "bun build ./server/index.ts --outfile ./server/bundle.mjs --target=node",
+    "build": "bun run build:ui && bun run build:server"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "@modelcontextprotocol/sdk": "^1.32.0"
+  }
+}
