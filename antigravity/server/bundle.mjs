@@ -16079,6 +16079,7 @@ var DEFAULT_SETTINGS = {
   themes: {}
 };
 var MAX_ENTRIES = 300;
+var KEEP_NEWEST = 20;
 var FULL_ENTRIES = 100;
 var MAX_DECISIONS = 12;
 var MAX_OPTIONS = 12;
@@ -16545,6 +16546,22 @@ function slim(e) {
   };
 }
 var statusOf = (by) => by === "parked" ? "parked" : by === "dismissed" ? "dismissed" : "decided";
+function trimEntries(list) {
+  const over = list.length - MAX_ENTRIES;
+  if (over <= 0)
+    return list;
+  const seen = new Map;
+  const kept = new Set;
+  for (const e of [...list].sort((a, b) => b.at - a.at)) {
+    const n = (seen.get(e.project) ?? 0) + 1;
+    seen.set(e.project, n);
+    if (n <= KEEP_NEWEST || e.status === "parked")
+      kept.add(e.id);
+  }
+  const rank = (e) => e.status === "removed" ? 0 : e.status === "superseded" ? 1 : 2;
+  const drop = new Set(list.filter((e) => !kept.has(e.id)).sort((a, b) => rank(a) - rank(b) || a.at - b.at).slice(0, over).map((e) => e.id));
+  return list.filter((e) => !drop.has(e.id));
+}
 function addEntries(list, request, answers, now) {
   let next = list.reduce((max, e) => Math.max(max, Number(/^e(\d+)$/.exec(e.id)?.[1] ?? 0)), 0) + 1;
   let out = list;
@@ -16572,7 +16589,7 @@ function addEntries(list, request, answers, now) {
       ...out.map((e) => e.id !== d.replaces || e.status === "superseded" ? e : e.status === "removed" ? { ...e, wasStatus: "superseded", supersededBy: id } : { ...e, status: "superseded", supersededBy: id })
     ];
   }
-  return out.slice(0, MAX_ENTRIES).map((e, i) => i < FULL_ENTRIES ? e : slim(e));
+  return trimEntries(out).map((e, i) => i < FULL_ENTRIES ? e : slim(e));
 }
 function changeEntry(list, id, value, by, now) {
   return list.map((e) => e.id !== id ? e : {
@@ -16685,17 +16702,79 @@ function exportDecisionLogMarkdown(entries, scopeLabel = "All projects") {
   return lines.join(`
 `);
 }
+var LOCK_WAIT_MS = 5000;
+var LOCK_STALE_MS = 3000;
 
 class HacStore {
+  dataDir;
   filePath;
+  lockPath;
   constructor(dataDir) {
+    this.dataDir = dataDir;
     fs.mkdirSync(dataDir, { recursive: true });
     this.filePath = path.join(dataDir, "hac-store.json");
+    this.lockPath = path.join(dataDir, "hac-store.lock");
+  }
+  locked(work) {
+    const mine = `${process.pid}-${Math.random().toString(36).slice(2)}`;
+    const giveUpAt = Date.now() + LOCK_WAIT_MS;
+    for (;; ) {
+      try {
+        fs.writeFileSync(this.lockPath, mine, { flag: "wx" });
+        break;
+      } catch (err) {
+        const code = err.code;
+        if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES")
+          throw err;
+        if (Date.now() > giveUpAt)
+          throw new Error(`HAC could not get hold of its data file (${code}). Try again.`);
+        this.dropStaleLock();
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
+    try {
+      return work();
+    } finally {
+      try {
+        if (fs.readFileSync(this.lockPath, "utf8") === mine)
+          fs.unlinkSync(this.lockPath);
+      } catch {}
+    }
+  }
+  dropStaleLock() {
+    try {
+      if (Date.now() - fs.statSync(this.lockPath).mtimeMs > LOCK_STALE_MS)
+        fs.unlinkSync(this.lockPath);
+    } catch {}
+  }
+  damagedCopies() {
+    return fs.readdirSync(this.dataDir).filter((f) => /^hac-store\.damaged-.*\.json$/.test(f)).sort();
+  }
+  clearDamagedCopies() {
+    for (const f of this.damagedCopies())
+      fs.unlinkSync(path.join(this.dataDir, f));
+  }
+  parsed() {
+    let raw;
+    try {
+      raw = fs.readFileSync(this.filePath, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT")
+        return;
+      throw err;
+    }
+    try {
+      const data = JSON.parse(raw);
+      if (isObject2(data))
+        return data;
+    } catch {}
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    fs.renameSync(this.filePath, path.join(this.dataDir, `hac-store.damaged-${stamp}.json`));
+    return;
   }
   read() {
-    try {
-      const raw = fs.readFileSync(this.filePath, "utf8");
-      const parsed = JSON.parse(raw);
+    const parsed = this.parsed();
+    if (parsed !== undefined) {
       const entries = (Array.isArray(parsed.entries) ? parsed.entries : []).map((e) => ({
         ...e,
         project: e.project || "default",
@@ -16719,15 +16798,14 @@ class HacStore {
         entries,
         patterns: { ...NO_PATTERNS, ...parsed.patterns ?? {}, sliders: { ...parsed.patterns?.sliders ?? {} } }
       };
-    } catch {
-      return {
-        version: 1,
-        settings: { ...DEFAULT_SETTINGS, themes: {} },
-        requests: {},
-        entries: [],
-        patterns: { ...NO_PATTERNS, sliders: {} }
-      };
     }
+    return {
+      version: 1,
+      settings: { ...DEFAULT_SETTINGS, themes: {} },
+      requests: {},
+      entries: [],
+      patterns: { ...NO_PATTERNS, sliders: {} }
+    };
   }
   write(data) {
     const tmp = `${this.filePath}.tmp`;
@@ -16906,6 +16984,15 @@ var SETTINGS_SCHEMA = {
   }
 };
 
+// server/guard.ts
+function isRiskyValue(d, value) {
+  const ids = Array.isArray(value) ? value : [value];
+  return (d.options ?? []).some((o) => ids.includes(o.id) && (o.risky === true || (o.meters?.risk ?? 0) >= 4));
+}
+function isGuarded(d) {
+  return d.door === "one-way" || isRiskyValue(d, d.recommendation?.value) || isRiskyValue(d, d.default);
+}
+
 // server/index.ts
 var __dirname2 = path2.dirname(fileURLToPath(import.meta.url));
 var APP_URI = "ui://hac/app.html";
@@ -16947,7 +17034,7 @@ function projectListOf(data) {
   return [...set2].sort((a, b) => a === "default" ? -1 : b === "default" ? 1 : a.localeCompare(b));
 }
 function statePayload(data, mode, initialTab, request) {
-  const activeReq = request ?? data.pending;
+  const activeReq = request === null ? undefined : request ?? data.pending;
   const { hints, spots } = buildHints(data, activeReq);
   return {
     mode,
@@ -17144,8 +17231,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
   ]
 }));
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  const name = req.params.name;
   const args = req.params.arguments ?? {};
+  try {
+    return store.locked(() => runTool(req.params.name, args));
+  } catch (err) {
+    return { isError: true, content: [{ type: "text", text: `HAC could not read or save its data: ${err.message}` }] };
+  }
+});
+function runTool(name, args) {
   if (name === "decide") {
     const data = store.read();
     if (!data.settings.enabled) {
@@ -17237,8 +17330,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (data.patterns.effortSeen >= 4)
         habits.push(`picks lowest effort ${pct(data.patterns.lowerEffort, data.patterns.effortSeen)}%`);
     }
+    const damaged = store.damagedCopies();
     const header = `HAC settings: enabled=${data.settings.enabled}, text=${data.settings.text}, tone=${data.settings.tone}/5, look=${data.settings.look}.` + (habits.length ? `
-Habits (${data.patterns.asked} decisions): ${habits.join("; ")}.` : "");
+Habits (${data.patterns.asked} decisions): ${habits.join("; ")}.` : "") + (damaged.length ? `
+A data file could not be read, so HAC started a new one. Tell the user; the old one is kept next to it as ${damaged.join(", ")}.` : "");
     const body = shown.length === 0 ? "No matching decisions recorded yet." : shown.map(entryLine).join(`
 `);
     return { content: [{ type: "text", text: `${header}
@@ -17281,7 +17376,7 @@ ${body}` }] };
     const reqObj = reqId ? data.requests[reqId] : data.pending;
     return {
       content: [{ type: "text", text: "ok" }],
-      structuredContent: statePayload(data, mode, undefined, reqObj)
+      structuredContent: statePayload(data, mode, undefined, reqObj ?? null)
     };
   }
   if (name === "app_submit_answers") {
@@ -17292,6 +17387,10 @@ ${body}` }] };
       return { isError: true, content: [{ type: "text", text: "Decision request not found." }] };
     }
     const answers = args.answers ?? [];
+    const handedBack = reqObj.decisions.find((d) => isGuarded(d) && answers.some((a) => a.id === d.id && (a.by === "agent" || a.by === "parked")));
+    if (handedBack) {
+      return { isError: true, content: [{ type: "text", text: `Only the user can settle "${handedBack.prompt}": it is hard to undo, or the pick is risky.` }] };
+    }
     const now = Date.now();
     reqObj.answeredAt = now;
     reqObj.answers = answers;
@@ -17371,7 +17470,12 @@ ${summarize(reqObj, answers)}`;
     } else {
       data.entries = [];
       data.patterns = { ...NO_PATTERNS, sliders: {} };
+      store.clearDamagedCopies();
     }
+    const isCleared = (r) => r.answeredAt !== undefined && (proj === undefined || (r.project || "default") === proj);
+    data.requests = Object.fromEntries(Object.entries(data.requests).filter(([, r]) => !isCleared(r)));
+    if (data.pending && isCleared(data.pending))
+      data.pending = undefined;
     store.write(data);
     return {
       content: [{ type: "text", text: "Cleared record" }],
@@ -17393,6 +17497,6 @@ ${summarize(reqObj, answers)}`;
     };
   }
   return { isError: true, content: [{ type: "text", text: `Unknown tool: ${name}` }] };
-});
+}
 var transport = new StdioServerTransport;
 await server.connect(transport);

@@ -1,6 +1,6 @@
 ---
 name: hac
-description: Manage HumanAgentCollab (HAC) visual decision controls: open the HAC panel, inspect or export the per-project decision record and habits, customize looks, change card text density or tone (1-5), or turn HAC on/off.
+description: "Manage HumanAgentCollab (HAC) visual decision controls: open the HAC panel, inspect or export the per-project decision record and habits, customize looks, change card text density or tone (1-5), or turn HAC on/off."
 ---
 
 # HumanAgentCollab (HAC) Controls

@@ -8,6 +8,7 @@ import {
   ListResourcesRequestSchema,
   ListToolsRequestSchema,
   ReadResourceRequestSchema,
+  type CallToolResult,
 } from '@modelcontextprotocol/sdk/types.js'
 import {
   addEntries,
@@ -40,6 +41,7 @@ import {
   type Request,
   type StoreData,
 } from './core'
+import { isGuarded } from './guard'
 import { ICONS } from './icons'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -78,8 +80,9 @@ function projectListOf(data: StoreData): string[] {
   return [...set].sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)))
 }
 
-function statePayload(data: StoreData, mode: 'decide' | 'panel', initialTab?: string, request?: Request) {
-  const activeReq = request ?? data.pending
+function statePayload(data: StoreData, mode: 'decide' | 'panel', initialTab?: string, request?: Request | null) {
+  // null: the request asked for is gone, and another conversation's must not take its place.
+  const activeReq = request === null ? undefined : (request ?? data.pending)
   const { hints, spots } = buildHints(data, activeReq)
   return {
     mode,
@@ -286,8 +289,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
 }))
 
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
-  const name = req.params.name
   const args = (req.params.arguments ?? {}) as Record<string, unknown>
+  try {
+    return store.locked(() => runTool(req.params.name, args))
+  } catch (err) {
+    return { isError: true, content: [{ type: 'text', text: `HAC could not read or save its data: ${(err as Error).message}` }] }
+  }
+})
+
+// Runs while the store is locked (see HacStore.locked), so it must not be async.
+function runTool(name: string, args: Record<string, unknown>): CallToolResult {
 
   if (name === 'decide') {
     const data = store.read()
@@ -380,9 +391,11 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       if (data.patterns.riskSeen >= 4) habits.push(`picks lowest risk ${pct(data.patterns.lowerRisk, data.patterns.riskSeen)}%`)
       if (data.patterns.effortSeen >= 4) habits.push(`picks lowest effort ${pct(data.patterns.lowerEffort, data.patterns.effortSeen)}%`)
     }
+    const damaged = store.damagedCopies()
     const header =
       `HAC settings: enabled=${data.settings.enabled}, text=${data.settings.text}, tone=${data.settings.tone}/5, look=${data.settings.look}.` +
-      (habits.length ? `\nHabits (${data.patterns.asked} decisions): ${habits.join('; ')}.` : '')
+      (habits.length ? `\nHabits (${data.patterns.asked} decisions): ${habits.join('; ')}.` : '') +
+      (damaged.length ? `\nA data file could not be read, so HAC started a new one. Tell the user; the old one is kept next to it as ${damaged.join(', ')}.` : '')
     const body = shown.length === 0 ? 'No matching decisions recorded yet.' : shown.map(entryLine).join('\n')
     return { content: [{ type: 'text', text: `${header}\n\n${body}` }] }
   }
@@ -421,7 +434,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const reqObj = reqId ? data.requests[reqId] : data.pending
     return {
       content: [{ type: 'text', text: 'ok' }],
-      structuredContent: statePayload(data, mode, undefined, reqObj),
+      structuredContent: statePayload(data, mode, undefined, reqObj ?? null),
     }
   }
 
@@ -433,6 +446,12 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       return { isError: true, content: [{ type: 'text', text: 'Decision request not found.' }] }
     }
     const answers = (args.answers as Answer[]) ?? []
+    const handedBack = reqObj.decisions.find(
+      d => isGuarded(d) && answers.some(a => a.id === d.id && (a.by === 'agent' || a.by === 'parked')),
+    )
+    if (handedBack) {
+      return { isError: true, content: [{ type: 'text', text: `Only the user can settle "${handedBack.prompt}": it is hard to undo, or the pick is risky.` }] }
+    }
     const now = Date.now()
     reqObj.answeredAt = now
     reqObj.answers = answers
@@ -514,7 +533,12 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
     } else {
       data.entries = []
       data.patterns = { ...NO_PATTERNS, sliders: {} }
+      store.clearDamagedCopies()
     }
+    // Answered questions hold the answers and notes too. One still waiting in a conversation stays.
+    const isCleared = (r: Request): boolean => r.answeredAt !== undefined && (proj === undefined || (r.project || 'default') === proj)
+    data.requests = Object.fromEntries(Object.entries(data.requests).filter(([, r]) => !isCleared(r)))
+    if (data.pending && isCleared(data.pending)) data.pending = undefined
     store.write(data)
     return {
       content: [{ type: 'text', text: 'Cleared record' }],
@@ -537,7 +561,7 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
   }
 
   return { isError: true, content: [{ type: 'text', text: `Unknown tool: ${name}` }] }
-})
+}
 
 void ICONS
 

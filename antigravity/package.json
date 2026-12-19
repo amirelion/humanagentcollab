@@ -5,6 +5,7 @@
   "type": "module",
   "description": "HumanAgentCollab (HAC) MCP App plugin for Google Antigravity and MCP Apps hosts.",
   "scripts": {
+    "test": "node --test tests/server.test.mjs",
     "build:ui": "bun run ./ui/build.ts",
     "build:server": "bun build ./server/index.ts --outfile ./server/bundle.mjs --target=node",
     "build": "bun run build:ui && bun run build:server"

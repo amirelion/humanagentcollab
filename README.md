@@ -95,7 +95,7 @@ The [guide](docs/guide.md) covers the controls, [the settings](docs/guide.md#set
 - **On your computer:** your settings, your looks, your decisions with their notes, and your feedback. In Claude Code they are kept in `~/.claude/plugins/store/` in a file starting with `hac_`. In Antigravity they are kept in the plugin's local data directory (`${PLUGIN_DATA}/hac-store.json`).
 - **What Claude sees:** your answers and notes, recent decisions in the project, a short summary of how you tend to decide (for example, how often you follow its pick), and the reasons you gave when you disliked how a question was asked. These become part of your conversation with Claude. You can turn the summary off under Settings.
 - **Nothing else is sent.** HAC has no server, analytics or tracking.
-- **How much:** all records together are kept under about 3 MB. Past that, the oldest decisions are trimmed, and parked ones and each project's newest 20 are kept.
+- **How much:** in Claude Code, all records together are kept under about 3 MB. In Antigravity, the limit is 300 decisions. Past the limit, the oldest decisions are trimmed, and parked ones and each project's newest 20 are kept.
 
 ## Turn it off or remove it
 
@@ -108,6 +108,8 @@ In Claude Code, `/hac off` pauses it. To remove it:
 In Antigravity, toggle **HAC** off on its plugin page (**Plugins → Installed → HAC**), or remove `~/.gemini/config/plugins/hac` to uninstall it.
 
 To erase one project's decisions, press **Clear this project's record** on the Record tab. To erase everything HAC saved, delete the file starting with `hac_` in the folder above.
+
+In Antigravity, the button at the bottom of the Record tab clears the project you have selected, or every project when none is. It asks first. To erase everything, settings and looks included, delete the files starting with `hac-store` in the plugin's data directory.
 
 ## Known limits
 
