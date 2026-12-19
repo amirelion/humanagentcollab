@@ -7,7 +7,7 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { exportMarkdown } from './export'
-import { accent, changeEntry, current, day, filterEntries, isAnswered, live, missingText, orderOf, retally, reworkText, setRemovedIn, shapeOf, untally, whoLine } from './model'
+import { accent, changeEntry, day, filterEntries, isAnswered, live, missingText, retally, reworkText, setRemovedIn, shownValue, standing, untally, whoLine } from './model'
 import { thumbs } from './feedback'
 import { lookFor } from './looks'
 import { changeRecord, clearRecord, loadPatterns, loadRecord, projectKey, projectName, savePatterns } from './store'
@@ -98,13 +98,12 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
   const view = await read($, panelAtom)
   const settings = await read($, settingsAtom)
   const look = lookFor(settings)
-  const all = await loadRecord($, await projectKey($))
+  // Each answer as it stands: one whose replacement was removed is open again.
+  const all = standing(await loadRecord($, await projectKey($)))
   const whose = `Decisions for ${await projectName($)}`
   if (all.length === 0) return <Text dimColor>{`${whose}: none on record yet.`}</Text>
   const list = filterEntries(all, view.filter)
   const removed = filterEntries(all, 'removed').length
-  // An answer reads as replaced while its replacement stands; with that one removed, it is open again.
-  const standing = new Set(live(all).map(e => e.id))
 
   const filters = (
     <Box flexDirection="row" gap={1} flexWrap="wrap">
@@ -127,9 +126,8 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
     const value = view.draft === undefined ? e.value : view.draft
     const save = async (): Promise<void> => {
       const fresh = await read($, panelAtom)
-      // A ranking dismissed or answered in words is drawn in an order all the same: that order is what Save keeps.
-      const shown = shapeOf(e.decision) === 'order' ? orderOf(e.decision, e.value) : e.value
-      const next = fresh.draft === undefined ? shown : fresh.draft
+      // Save keeps what is drawn, also where nothing was pressed.
+      const next = fresh.draft === undefined ? shownValue(e.decision, e.value) : fresh.draft
       if (!isAnswered(e.decision, next)) {
         return void $.ui.toast(missingText(e.decision))
       }
@@ -188,7 +186,7 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
   }
 
   // The log holds what the filter shows; removed answers are never in it.
-  const logged = current(all).filter(e => list.some(x => x.id === e.id))
+  const logged = live(list)
   const filterName = FILTERS.find(f => f.id === view.filter)?.label ?? 'All'
   const scope = `${await projectName($)}${view.filter === 'all' ? '' : ` · ${filterName}`}`
   const exportLog = async (from: RenderSurface): Promise<void> => {
@@ -224,7 +222,7 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
     )
 
   const rows = list.slice(0, SHOWN).map(e => {
-    const isReplaced = e.status === 'superseded' && e.supersededBy !== undefined && standing.has(e.supersededBy)
+    const isReplaced = e.status === 'superseded' && e.supersededBy !== undefined
     const color = colorOf(e, look, isReplaced)
     const isUntold = (view.untold ?? []).includes(e.id) && e.history.length > 0
     const meta = [

@@ -1,15 +1,21 @@
 import type { Entry } from '../types'
 import { day, live, valueText } from './model'
 
+// What Markdown or HTML may act on; an _ only where it is not inside a word.
+const MARKS = /[\\`*<[\]~|]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu
+
 // One line of plain text, whatever was typed: a line break would end a table
 // row, or start a heading of its own. Other control characters go too, as no
 // surface draws them. What Markdown or HTML would act on is escaped, so that
 // `Array<string>` stays whole and an image or a link in a title loads nothing.
+// A web address has them percent-encoded instead, as a backslash would become part of it.
 const plain = (text: string): string =>
   text
     .replace(/[\s\p{Cc}]+/gu, ' ')
     .trim()
-    .replace(/[\\`*<[\]~|]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, '\\$&')
+    .split(/(https?:\/\/[^\s"]+)/)
+    .map((part, i) => (i % 2 === 1 ? part.replace(MARKS, c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`) : part.replace(MARKS, '\\$&')))
+    .join('')
 
 // In full and as written: the log is where an answer is kept, however long it is.
 const choice = (e: Entry, was: { value: Entry['value']; by: Entry['by'] } = e): string =>
@@ -68,8 +74,13 @@ export function logForClaude(found: Entry[], scope: string, asked: readonly stri
   const of = (n: number): string =>
     exportMarkdown(found.slice(0, n), [scope, ...asked, ...(n < found.length ? [`newest ${n} of ${found.length}`] : [])].join(' · '), now)
   const wanted = Math.min(limit ?? found.length, found.length)
-  let fit = wanted
-  while (fit > 1 && of(fit).length > MOST_READ) fit = Math.max(1, Math.min(fit - 1, Math.floor((fit * MOST_READ) / of(fit).length)))
+  // The log grows with each entry: the most that fit are found by halving.
+  let [fit, over] = [1, wanted + 1]
+  while (over - fit > 1) {
+    const middle = Math.floor((fit + over) / 2)
+    if (of(middle).length > MOST_READ) over = middle
+    else fit = middle
+  }
 
   return fit === wanted
     ? of(fit)

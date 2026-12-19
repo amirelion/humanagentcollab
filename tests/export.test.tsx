@@ -1,14 +1,14 @@
 import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { exportMarkdown } from '../hooks/export'
-import { addEntries, entryLine, matchesQuery, normalize, summarize } from '../hooks/model'
+import { exportMarkdown, logForClaude } from '../hooks/export'
+import { addEntries, current, day, entryLine, matchesQuery, normalize, setRemovedIn, summarize } from '../hooks/model'
 import type { Entry } from '../types'
 import { DECISIONS, PANE, RECORD_KEY, START, ask, entry, questionPane, record, world } from './kit'
 
 const DAY = 86_400_000
-// Noon, so that the day is the same one in most time zones.
-const NOON = DAY / 2
+// Noon where the test runs, as the log gives local days.
+const NOON = new Date(1970, 0, 1, 12).getTime()
 const ENTRIES = [
   entry('e3', { by: 'parked', status: 'parked', at: 2 * DAY + NOON }, { prompt: 'This | that?' }),
   entry('e2', {
@@ -288,4 +288,72 @@ test('several decisions in one question each keep their own assumption, entered 
 
   expect(record(w).map(e => (e as { assumption?: string }).assumption)).toEqual([undefined, 'second', 'first'])
   await ui.unmount()
+})
+
+test('a typed answer cannot break its row, now or among the earlier ones, and a web address still works', () => {
+  const value = 'a | b <img src=x> `c` ~~d~~\u0007e'
+  const note = 'see https://x.com/~amir/_next/a_b?c=[1]|2 and *this*'
+  const log = exportMarkdown([entry('e1', { value, by: 'typed', note, history: [{ at: NOON, value, by: 'typed' }] })] as never, 'p', NOON)
+
+  expect(log.split('"a \\| b \\<img src=x> \\`c\\` \\~\\~d\\~\\~ e"')).toHaveLength(4)
+  expect(log).toContain('see https://x.com/%7Eamir/%5Fnext/a_b?c=%5B1%5D%7C2 and \\*this\\*')
+})
+
+test('a day is the one on the clock where the person is', () => {
+  for (const [h, m] of [[0, 30], [23, 30]] as const) expect(day(new Date(2026, 0, 5, h, m).getTime())).toBe('2026-01-05')
+})
+
+const replacing = (list: Entry[], replaces: string): Entry[] => {
+  const got = normalize({ decisions: [{ prompt: 'Where?', options: ['A', 'B'], replaces }] }, 0, 'r')
+  if ('error' in got) throw new Error(got.error)
+
+  return addEntries(list, got.request, [{ id: 'd1', value: 'o1', by: 'user' }], 's', 0)
+}
+const drop = (list: Entry[], id: string): Entry[] => setRemovedIn(list, id, true).list
+const states = (list: Entry[]): string[] => current(list).map(e => `${e.id} ${e.status}${e.supersededBy === undefined ? '' : ` by ${e.supersededBy}`}`)
+
+test('one answer to a question stands at a time, whatever was replaced and removed on the way', () => {
+  const two = replacing([entry('e1') as never], 'e1')
+  expect(states(two)).toEqual(['e2 decided', 'e1 superseded by e2'])
+  // The replacement removed, then the first one reopened again.
+  expect(states(drop(two, 'e2'))).toEqual(['e1 decided'])
+  expect(states(replacing(drop(two, 'e2'), 'e1'))).toEqual(['e3 decided', 'e1 superseded by e3'])
+  // The middle of a chain removed, then its end too.
+  const three = drop(replacing(two, 'e2'), 'e2')
+  expect(states(three)).toEqual(['e3 decided', 'e1 superseded by e3'])
+  expect(states(drop(three, 'e3'))).toEqual(['e1 decided'])
+  // One still replaced keeps the answer that replaced it.
+  expect(states(replacing(two, 'e1'))).toEqual(['e3 decided', 'e2 decided', 'e1 superseded by e2'])
+})
+
+test('a parked answer that stands again is parked everywhere; a filter hides no replacement', async ($, on) => {
+  const copied = clipboard(on, true)
+  world(on, {
+    [RECORD_KEY]: [
+      entry('e4', { status: 'removed', wasStatus: 'decided' }),
+      entry('e3'),
+      entry('e2', { status: 'superseded', supersededBy: 'e4', by: 'parked' }),
+      entry('e1', { status: 'superseded', supersededBy: 'e3' }, { door: 'one-way' }),
+    ],
+  })
+  await $.session.start(START)
+  await $.command.run({ command: 'hac', args: 'record' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+  for (const filter of ['parked', 'one-way']) {
+    await ui.press({ key: `filter-${filter}` })
+    await ui.press({ key: 'export' })
+  }
+  expect(copied[0]).toMatch(/\| e2 \|.*\| parked \|\n/)
+  expect(copied[1]).toContain('| superseded by e3 |')
+  await ui.unmount()
+
+  const { blocks } = (await $.prompt.context({ blocks: [] } as never)) as unknown as { blocks: unknown }
+  expect(JSON.stringify(blocks)).toMatch(/- e2 [^-]*\(parked\)/)
+})
+
+test('one long old answer costs a log for Claude none of the newer ones', () => {
+  const short = Array.from({ length: 100 }, (_, i) => entry(`e${101 - i}`))
+  const long = entry('e1', { history: Array.from({ length: 25 }, () => ({ at: 0, value: 'y'.repeat(2000), by: 'typed' })) })
+
+  expect(logForClaude([...short, long] as never, 'p', [], undefined, 0)).toMatch(/^Only the newest 100 fit here\./)
 })

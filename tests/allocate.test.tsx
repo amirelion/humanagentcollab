@@ -98,6 +98,9 @@ test('two quick presses, before the pane is drawn again, both count', async ($, 
   const { call } = await ask($, w, split())
   const ui = await $.ui.mount(questionPane('tu1'))
   await Promise.all([ui.press({ key: 'd1/i1/minus' }), ui.press({ key: 'd1/i2/plus' })])
+  // Rebalance, drawn while 5 are over, works on what is set when it is pressed.
+  await ui.press({ key: 'd1/i3/plus' })
+  await Promise.all([ui.press({ key: 'd1/i3/minus' }), ui.press({ key: 'd1/rebalance' })])
   await ui.press({ key: 'choose' })
   await call
   expect(record(w)[0]).toMatchObject({ value: { i1: 45, i2: 35, i3: 20 } })

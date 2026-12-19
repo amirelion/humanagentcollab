@@ -119,7 +119,9 @@ test('a split with no step gets a round one that fits its total, so equal shares
       expect(Math.min(...Object.values(even)), `${total} by ${n}`).toBeGreaterThan(0)
     }
   }
-  // A step Claude gives stands.
+  expect(rebalance(of(999, 2))).toEqual({ i1: 500, i2: 499 })
+  // A step Claude gives stands, also where equal shares would fall between its steps.
+  expect(rebalance(split({ items: ['A', 'B', 'C', 'D'], step: 10 }))).toEqual({ i1: 30, i2: 30, i3: 20, i4: 20 })
   expect(made({ kind: 'allocate', total: 3, step: 1, items: ['A', 'B'] }).step).toBe(1)
 })
 

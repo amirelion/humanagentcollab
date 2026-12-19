@@ -96,17 +96,18 @@ for (const [by, value] of [['dismissed', null], ['typed', 'A first']] as const) 
 }
 
 test('a ranking on the record can be put in another order', async ($, on) => {
-  const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
-  const w = world(on, { [RECORD_KEY]: [entry('e1', { value: ['a', 'b'] }, { kind: 'rank', options: undefined, items })] })
+  const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]
+  const w = world(on, { [RECORD_KEY]: [entry('e1', { value: ['a', 'b', 'c'] }, { kind: 'rank', options: undefined, items })] })
   await $.session.start(START)
   await $.command.run({ command: 'hac', args: 'record' } as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
   await ui.press({ key: 'edit-e1' })
-  await ui.press({ key: 'd1/b/up' })
+  // Twice before the panel is drawn again: both count.
+  await Promise.all(['d1/c/up', 'd1/c/up'].map(key => ui.press({ key })))
   await ui.press({ key: 'save' })
 
-  expect(record(w)[0]).toMatchObject({ value: ['b', 'a'] })
-  expect(w.prompts[0]).toContain('from #1 A → #2 B to #1 B → #2 A')
+  expect(record(w)[0]).toMatchObject({ value: ['c', 'a', 'b'] })
+  expect(w.prompts[0]).toContain('from #1 A → #2 B → #3 C to #1 C → #2 A → #3 B')
   await ui.unmount()
 })
 
@@ -122,9 +123,27 @@ test('quick presses on a slider, on switches and on several cards all count too'
     ],
   })
   const ui = await $.ui.mount(questionPane('tu1'))
-  await Promise.all(['d1/plus', 'd1/plus', 'd2/i1', 'd2/i2', 'd3/o1', 'd3/o3'].map(key => ui.press({ key })))
+  await Promise.all(['d1/plus', 'd1/plus', 'd1/plus', 'd1/minus', 'd2/i1', 'd2/i2', 'd3/o1', 'd3/o3'].map(key => ui.press({ key })))
   await ui.press({ key: 'choose' })
   await call
   expect(record(w).map(e => e.value)).toEqual([['o1', 'o3'], { i1: true, i2: true }, 60])
   await ui.unmount()
 })
+
+for (const [by, value] of [['dismissed', null], ['typed', 'mine']] as const) {
+  test(`${by} switches are saved as shown, and ${by} cards take a new pick, on the record`, async ($, on) => {
+    const was = { value, by, status: by === 'typed' ? 'decided' : 'dismissed' }
+    const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
+    const w = world(on, { [RECORD_KEY]: [entry('e2', was, { multi: true }), entry('e1', was, { kind: 'switches', options: undefined, items })] })
+    await $.session.start(START)
+    await $.command.run({ command: 'hac', args: 'record' } as never)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+    await ui.press({ key: 'edit-e1' })
+    await ui.press({ key: 'save' })
+    await ui.press({ key: 'edit-e2' })
+    await ui.press({ key: 'd1/o1' })
+    await ui.press({ key: 'save' })
+    expect(record(w).map(e => e.value)).toEqual([['o1'], { a: false, b: false }])
+    await ui.unmount()
+  })
+}

@@ -23,7 +23,8 @@ function draw(ctx: DrawCtx): RenderElement {
   const { Box, Button, Text, Svg } = ctx.el
   const { d, value, settings } = ctx
   const options = d.options ?? []
-  const read = (v: Json | undefined): Json[] => (Array.isArray(v) ? v : v === undefined ? [] : [v])
+  // Only what is an option: a dismissed answer, or one in words, picks none.
+  const read = (v: Json | undefined): Json[] => (Array.isArray(v) ? v : [v]).filter((id): id is string => options.some(o => o.id === id))
   const picked = new Set<Json>(read(value))
   const pick = d.recommendation?.value
   const isPick = (o: Option): boolean => (Array.isArray(pick) ? pick.includes(o.id) : pick === o.id)

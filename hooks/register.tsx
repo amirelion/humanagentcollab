@@ -23,7 +23,7 @@ import { kids } from './controls/types'
 import { drawRequest } from './decision'
 import { dislikes, drawThumbs, feedbackSummary, loadFeedback } from './feedback'
 import { exportMarkdown, logForClaude } from './export'
-import { addEntries, current, entryLine, initialValue, live, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
+import { addEntries, current, entryLine, initialValue, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
 import { drawPanel } from './panel'
 import { drawRecord } from './record'
 import { notes, section } from './prompt'
@@ -137,7 +137,7 @@ type Outcome =
 async function currentNotes($: EngineInterface): Promise<string | undefined> {
   const settings = await read($, settingsAtom)
   if (!settings.enabled) return undefined
-  const record = live(await loadRecord($, await projectKey($)))
+  const record = current(await loadRecord($, await projectKey($)))
 
   return notes(settings, record.slice(0, 10), record.length, await loadPatterns($), dislikes(await loadFeedback($)))
 }
@@ -714,7 +714,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const settings = await read($, settingsAtom)
     if (!settings.enabled || e.props.hasSurvey) return next(e)
-    const parked = (await readRecord($, await projectKey($))).filter(x => x.status === 'parked').length
+    const parked = current(await readRecord($, await projectKey($))).filter(x => x.status === 'parked').length
     if (parked === 0) return next(e)
     const { Box, Button } = $.ui.resolve(e)
 

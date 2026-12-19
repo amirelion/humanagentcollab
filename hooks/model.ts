@@ -127,11 +127,13 @@ export function leftOf(d: Decision, v: unknown): number {
   return tidy((d.total ?? 100) - sum)
 }
 
+// Whether a number is a whole number of steps.
+const fits = (n: number, step: number): boolean => Math.abs(n / step - Math.round(n / step)) < 1e-6
+
 // Twenty steps or so make a split quick to set. Round ones that fit the total
 // a whole number of times are looked for, and first those that also fit an equal share.
 function stepFor(total: number, count: number): number {
   if (total === 100) return 5
-  const fits = (n: number, step: number): boolean => Math.abs(n / step - Math.round(n / step)) < 1e-6
   const tens = Math.floor(Math.log10(total))
   const round = [tens - 3, tens - 2, tens - 1, tens].flatMap(p => (p >= 1 ? [1, 2, 2.5, 5] : [1, 2, 5]).map(n => tidy(n * 10 ** p)))
   const byFit = round.filter(s => s > 0).sort((a, b) => Math.abs(Math.log(total / a / 20)) - Math.abs(Math.log(total / b / 20)))
@@ -152,8 +154,9 @@ export function rebalance(d: Decision, v?: unknown): Record<string, number> {
   const now = partsOf(d, v)
   const given = items.map(i => now[i.id]!)
   const sum = given.reduce((a, b) => a + b, 0)
-  // Equal shares that come out whole are given as they are, whatever the step.
-  if (sum === 0 && Number.isInteger(total / items.length)) return Object.fromEntries(items.map(i => [i.id, total / items.length]))
+  // Where steps miss the total anyway, equal shares that come out whole are given as they are.
+  const share = total / items.length
+  if (sum === 0 && Number.isInteger(share) && !fits(total, step)) return Object.fromEntries(items.map(i => [i.id, share]))
   const exact = given.map(n => ((sum > 0 ? n / sum : 1 / items.length) * total) / step)
   const steps = exact.map(n => Math.floor(n + 1e-9))
   // The steps lost to rounding down go to the items that lost the most by it.
@@ -161,10 +164,11 @@ export function rebalance(d: Decision, v?: unknown): Record<string, number> {
   const byLoss = exact.map((n, i) => ({ i, lost: tidy(n - steps[i]!) })).sort((a, b) => b.lost - a.lost || a.i - b.i)
   for (const { i } of byLoss.slice(0, Math.max(0, spare))) steps[i]!++
   const parts = steps.map(n => tidy(n * step))
-  // A total that is no whole number of steps leaves a rest: the largest part takes it.
+  // A total that is no whole number of steps leaves a rest: the largest part takes it,
+  // or among equal shares the smallest, which keeps them close.
   const rest = tidy(total - parts.reduce((a, b) => a + b, 0))
-  const largest = parts.indexOf(Math.max(...parts))
-  if (rest !== 0 && largest >= 0) parts[largest] = tidy(parts[largest]! + rest)
+  const taker = sum === 0 ? parts.lastIndexOf(Math.min(...parts)) : parts.indexOf(Math.max(...parts))
+  if (rest !== 0 && taker >= 0) parts[taker] = tidy(parts[taker]! + rest)
 
   return Object.fromEntries(items.map((item, i) => [item.id, parts[i]!]))
 }
@@ -618,10 +622,12 @@ export function addEntries(
       history: [],
       ...(isCounted && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
     }
+    // One already replaced keeps its replacement, unless that was removed and it is open again.
+    const isReplaced = standing(out).some(e => e.id === d.replaces && e.status === 'superseded')
     out = [
       made,
       ...out.map(e =>
-        e.id !== d.replaces || e.status === 'superseded'
+        e.id !== d.replaces || isReplaced
           ? e
           : // A removed answer stays removed: brought back, it reads as replaced.
             e.status === 'removed'
@@ -780,16 +786,39 @@ export function shownLine(request: Request, answers: Answer[]): string {
 export const live = (list: Entry[]): Entry[] => list.filter(e => e.status !== 'removed')
 
 /**
- * The entries that count, as they stand now: one whose replacement was removed
- * is open again, as the Record tab shows it. Give it the whole record.
+ * The whole record with each answer as it stands now. A removed replacement
+ * counts for nothing: what it replaced reads as replaced by whatever replaced
+ * that one in turn, or, with nothing after it, is open again.
  */
-export function current(list: Entry[]): Entry[] {
-  const out = live(list)
-  const ids = new Set(out.map(e => e.id))
+export function standing(list: Entry[]): Entry[] {
+  const byId = new Map(list.map(e => [e.id, e]))
 
-  return out.map(e =>
-    e.status === 'superseded' && e.supersededBy !== undefined && !ids.has(e.supersededBy) ? { ...e, status: statusOf(e.by) } : e,
-  )
+  return list.map(e => {
+    if (e.status !== 'superseded' || e.supersededBy === undefined) return e
+    const seen = new Set<string>()
+    let next = byId.get(e.supersededBy)
+    while (next?.status === 'removed' && !seen.has(next.id)) {
+      seen.add(next.id)
+      next = next.wasStatus === 'superseded' ? byId.get(next.supersededBy ?? '') : undefined
+    }
+    if (next !== undefined && next.status !== 'removed') return next.id === e.supersededBy ? e : { ...e, supersededBy: next.id }
+    const { supersededBy: _, ...rest } = e
+
+    return { ...rest, status: statusOf(e.by) }
+  })
+}
+
+/** The entries that count, as they stand now. Give it the whole record. */
+export const current = (list: Entry[]): Entry[] => live(standing(list))
+
+/**
+ * An answer on the record as its control draws it: a ranking or switches that
+ * were dismissed, or answered in words, show a full answer all the same.
+ */
+export function shownValue(d: Decision, v: Json): Json {
+  if (shapeOf(d) === 'order') return orderOf(d, v)
+
+  return shapeOf(d) === 'items' && !isObject(v) ? Object.fromEntries((d.items ?? []).map(i => [i.id, false])) : v
 }
 
 /** The day something happened, where the person is. */
