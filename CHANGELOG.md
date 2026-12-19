@@ -1,13 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-19
 
+- HAC for Google Antigravity: a separate plugin, in [antigravity/](antigravity/README.md), with the same controls, record and looks.
 - Two more visual controls: rank, to put things in order, and allocate, to split a budget or 100%.
 - Export the decision record as a Markdown log: `/hac export`, a button on the Record tab, or ask Claude.
 - A question that is hard to undo, or whose pick is risky, has an optional field for the assumption you are betting on. It is kept on the record.
 - Fixed: quick presses on a slider, a dial, switches or several cards could count as one.
 - Fixed: switches, or a choice of several cards, that were dismissed or answered in words could not be given an answer from the Record tab.
 - Fixed: an answer whose replacement was removed still read as replaced to Claude, and reopening it again left two answers standing.
+- Fixed: the Record tab showed dates in UTC, not in your own time zone.
 
 ## 0.2.0 - 2026-12-18
 
