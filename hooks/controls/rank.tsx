@@ -20,21 +20,22 @@ function draw(ctx: DrawCtx): RenderElement {
   const { d, settings } = ctx
   const order = orderOf(d, ctx.value)
   const items = order.map(id => d.items!.find(i => i.id === id)!)
-  const isAsListed = order.every((id, i) => id === d.items![i]!.id)
 
-  const move = async (from: number, by: -1 | 1): Promise<void> => {
-    const to = from + by
-    if (to < 0 || to >= order.length) return
-    const next = [...order]
-    ;[next[from], next[to]] = [next[to]!, next[from]!]
-    await ctx.set(next)
-  }
+  const move = (id: string, by: -1 | 1): Promise<void> =>
+    ctx.set(now => {
+      const next = orderOf(d, now)
+      const from = next.indexOf(id)
+      const to = from + by
+      if (to >= 0 && to < next.length) [next[from], next[to]] = [next[to]!, next[from]!]
+
+      return next
+    })
 
   return (
     <Box flexDirection="column" gap={0}>
       {kids(
         // Nothing of Claude's is set in advance here, so the order shown says whose it is.
-        d.door === 'one-way' && isAsListed ? (
+        d.door === 'one-way' && ctx.isUntouched === true ? (
           <Text size="caption" dimColor wrap="wrap">
             Shown in the order they were listed, not ranked yet
           </Text>
@@ -43,8 +44,8 @@ function draw(ctx: DrawCtx): RenderElement {
           <Box flexDirection="row" gap={1}>
             {/* Keyed by the item, so the same button moves it again and again. */}
             <Box flexDirection="row" gap={0} flexShrink={0}>
-              <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/up`} label="↑" dimColor={i === 0} onPress={() => move(i, -1)} />
-              <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/down`} label="↓" dimColor={i === items.length - 1} onPress={() => move(i, 1)} />
+              <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/up`} label="↑" dimColor={i === 0} onPress={() => move(item.id, -1)} />
+              <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/down`} label="↓" dimColor={i === items.length - 1} onPress={() => move(item.id, 1)} />
             </Box>
             <Box flexDirection="column" gap={0}>
               {kids(

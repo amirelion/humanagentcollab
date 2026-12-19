@@ -27,7 +27,8 @@ function parts(ctx: DrawCtx, cap: number, isDial = false) {
   const [min, max, step] = [d.min ?? 0, d.max ?? 100, d.step ?? 1]
   // A one-way scale starts with nothing set: drawn at its middle, its number left out.
   const isUnset = typeof ctx.value !== 'number'
-  const value = typeof ctx.value === 'number' ? ctx.value : snap(d, (min + max) / 2)
+  const read = (v: unknown): number => (typeof v === 'number' ? v : snap(d, (min + max) / 2))
+  const value = read(ctx.value)
   const unit = d.unit ?? ''
   const stops = stopsOf(d, cap)
   // The stop the value is at or has passed.
@@ -40,9 +41,9 @@ function parts(ctx: DrawCtx, cap: number, isDial = false) {
 
   const steps = (
     <Box flexDirection="row" gap={1}>
-      <Button key={`${ctx.pre ?? ''}${d.id}/minus`} label="−" onPress={() => ctx.set(snap(d, value - step))} />
+      <Button key={`${ctx.pre ?? ''}${d.id}/minus`} label="−" onPress={() => ctx.set(now => snap(d, read(now) - step))} />
       {kids(turns ? undefined : <Text weight="semibold">{isUnset ? '—' : `${num(value)}${unit}`}</Text>)}
-      <Button key={`${ctx.pre ?? ''}${d.id}/plus`} label="＋" onPress={() => ctx.set(snap(d, value + step))} />
+      <Button key={`${ctx.pre ?? ''}${d.id}/plus`} label="＋" onPress={() => ctx.set(now => snap(d, read(now) + step))} />
     </Box>
   )
   const ends = (

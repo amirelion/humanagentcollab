@@ -193,8 +193,20 @@ export async function drawRequest(
             ...(hint === undefined ? {} : { hint }),
             ...(usual === undefined ? {} : { usual }),
             reqId,
-            set: async (value: Json) => {
-              await patch($, reqId, p => ({ ...p, draft: { ...p.draft, [d.id]: value } }))
+            isUntouched: !pending.touched.includes(d.id),
+            set: async next => {
+              await patch($, reqId, p => {
+                const was = p.draft[d.id]
+                const value = typeof next === 'function' ? next(was) : next
+                // An arrow pressed at the end of a list moves nothing, and so settles nothing.
+                const isSame = JSON.stringify(value) === JSON.stringify(was)
+
+                return {
+                  ...p,
+                  draft: { ...p.draft, [d.id]: value },
+                  touched: isSame || p.touched.includes(d.id) ? p.touched : [...p.touched, d.id],
+                }
+              })
             },
             toggleOpen: async (key: string) => {
               await patch($, reqId, p => ({ ...p, open: toggled(p.open, key) }))

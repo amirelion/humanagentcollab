@@ -252,11 +252,12 @@ const splitLabel = (d: Decision, parts: Record<string, number>): string =>
 function splitsOf(d: Decision): { parts: Record<string, number>; says: string }[] {
   const items = d.items ?? []
   const pick = d.recommendation?.value
+  const even = rebalance(d)
   const leaning = (id: string, share: number): Record<string, number> =>
     rebalance(d, Object.fromEntries(items.map(i => [i.id, i.id === id ? share : (1 - share) / (items.length - 1)])))
   const all = [
     ...(pick === undefined ? [] : [{ parts: partsOf(d, pick), says: 'Split as Claude would' }]),
-    { parts: rebalance(d), says: 'Split evenly' },
+    { parts: even, says: new Set(Object.values(even)).size === 1 ? 'Split evenly' : `As even as steps of ${num(d.step ?? 5)} allow` },
     ...items.slice(0, 2).map(i => ({ parts: leaning(i.id, 0.6), says: `Most to ${i.label}` })),
     ...items.slice(0, 2).map(i => ({ parts: leaning(i.id, 1), says: `All to ${i.label}` })),
   ]
@@ -471,7 +472,9 @@ export function fromBox(request: Request, result: unknown): Answer[] {
       return corner === undefined ? typed : [{ id: d.id, value: corner.value, by: 'user' }]
     }
     if (shape === 'order' || shape === 'allocation') {
-      const value = shape === 'order' ? readOrder(d, said) : readSplit(d, said)
+      // A split offered is matched by its label first: a label rounds, and may miss the total when read back.
+      const value =
+        shape === 'order' ? readOrder(d, said) : (splitsOf(d).find(s => splitLabel(d, s.parts) === said.trim())?.parts ?? readSplit(d, said))
 
       return value === undefined ? typed : [{ id: d.id, value, by: 'user' }]
     }

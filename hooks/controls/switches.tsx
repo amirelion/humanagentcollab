@@ -17,7 +17,8 @@ export const switches: Control = {
 function draw(ctx: DrawCtx): RenderElement {
   const { Box, Button, Text, Svg } = ctx.el
   const { d, settings } = ctx
-  const value = (ctx.value !== null && typeof ctx.value === 'object' && !Array.isArray(ctx.value) ? ctx.value : {}) as Record<string, Json>
+  const read = (v: Json | undefined): Record<string, Json> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Json>) : {})
+  const value = read(ctx.value)
   const pick = d.recommendation?.value as Record<string, Json> | undefined
   // Whether the surface draws what a Button holds (the switch), or its label alone.
   const drawsSwitch = ctx.surface === 'desktop' && Svg !== undefined
@@ -27,7 +28,7 @@ function draw(ctx: DrawCtx): RenderElement {
     <Box flexDirection="column" gap={0}>
       {(d.items ?? []).map(item => {
         const isOn = value[item.id] === true
-        const flip = (): Promise<void> => ctx.set({ ...value, [item.id]: !isOn })
+        const flip = (): Promise<void> => ctx.set(now => ({ ...read(now), [item.id]: read(now)[item.id] !== true }))
         const said = `${item.label}: ${isOn ? 'yes' : 'no'}`
         const picked = pick !== undefined && typeof pick[item.id] === 'boolean' ? pick[item.id] : undefined
 

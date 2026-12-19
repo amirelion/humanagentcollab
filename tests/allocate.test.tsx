@@ -91,3 +91,49 @@ test('a drag on the Record tab starts from the split on record', async ($, on) =
   expect(record(w)[0]).toMatchObject({ value: { a: 70, b: 30 } })
   await ui.unmount()
 })
+
+test('two quick presses, before the pane is drawn again, both count', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, split())
+  const ui = await $.ui.mount(questionPane('tu1'))
+  await Promise.all([ui.press({ key: 'd1/i1/minus' }), ui.press({ key: 'd1/i2/plus' })])
+  await ui.press({ key: 'choose' })
+  await call
+  expect(record(w)[0]).toMatchObject({ value: { i1: 45, i2: 35, i3: 20 } })
+  await ui.unmount()
+})
+
+test('− stops at 0 and ＋ at the total', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, split({ door: 'one-way', step: 60 }))
+  const ui = await $.ui.mount(questionPane('tu1'))
+  await ui.press({ key: 'd1/i1/minus' })
+  expect(await ui.find({ text: /^100% remaining of 100%/ })).toBeDefined()
+  // The second press gives only the 40 that are missing, the third nothing.
+  for (let i = 0; i < 3; i++) await ui.press({ key: 'd1/i1/plus' })
+  expect(await ui.find({ text: /Adds up to 100%/ })).toBeDefined()
+  await ui.press({ key: 'd1/i2/plus' })
+  expect(await ui.find({ text: /^60% over 100%/ })).toBeDefined()
+  await ui.press({ key: 'd1/i2/minus' })
+  await ui.press({ key: 'choose' })
+  await call
+  expect(record(w)[0]).toMatchObject({ value: { i1: 100, i2: 0, i3: 0 } })
+  await ui.unmount()
+})
+
+test('a total that steps do not fit is still met: the last press is a shorter one, both ways', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, { title: 'T', decisions: [{ kind: 'allocate', prompt: 'Hours?', door: 'one-way', items: ['A', 'B'], total: 50, step: 20, unit: 'h' }] })
+  const ui = await $.ui.mount(questionPane('tu1'))
+  for (const key of ['d1/i1/plus', 'd1/i2/plus', 'd1/i2/plus']) await ui.press({ key })
+  expect(await ui.find({ text: /Adds up to 50h/ })).toBeDefined()
+  await ui.press({ key: 'd1/i1/plus' })
+  await ui.press({ key: 'd1/i1/minus' })
+  await ui.press({ key: 'choose' })
+  await call
+  expect(record(w)[0]).toMatchObject({ value: { i1: 20, i2: 30 } })
+  await ui.unmount()
+})

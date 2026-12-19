@@ -22,8 +22,8 @@ import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { drawRequest } from './decision'
 import { dislikes, drawThumbs, feedbackSummary, loadFeedback } from './feedback'
-import { exportMarkdown } from './export'
-import { addEntries, entryLine, initialValue, live, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
+import { exportMarkdown, logForClaude } from './export'
+import { addEntries, current, entryLine, initialValue, live, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
 import { drawPanel } from './panel'
 import { drawRecord } from './record'
 import { notes, section } from './prompt'
@@ -197,7 +197,7 @@ async function askPerson(
     return { kind: 'nobody' }
   }
 
-  const fresh: Pending = { request, draft: {}, notes: {}, assumptions: {}, open: [], other: {} }
+  const fresh: Pending = { request, draft: {}, notes: {}, assumptions: {}, open: [], other: {}, touched: [] }
   for (const d of request.decisions) {
     const start = initialValue(d)
     if (start !== undefined) fresh.draft[d.id] = start
@@ -431,12 +431,16 @@ export const register: Register = on => {
       return { result: feedbackSummary((await loadFeedback($)).filter(f => f.project === key)) }
     }
     const asked = typeof input.limit === 'number' && input.limit >= 1 ? Math.floor(input.limit) : undefined
-    const found = live(await loadRecord($, await projectKey($)))
+    const found = current(await loadRecord($, await projectKey($)))
       .filter(x => typeof input.status !== 'string' || x.status === input.status)
       .filter(x => typeof input.query !== 'string' || matchesQuery(x, input.query))
-    // A log is whole unless fewer were asked for: one cut short would read as the full record.
-    if (input.format === 'markdown') {
-      return { result: exportMarkdown(found.slice(0, asked), await projectName($), await $.clock.now()) }
+    if (input.format === 'markdown' && found.length > 0) {
+      const narrowed = [
+        ...(typeof input.status === 'string' ? [input.status] : []),
+        ...(typeof input.query === 'string' && input.query.trim() !== '' ? [`matching "${input.query.trim()}"`] : []),
+      ]
+
+      return { result: logForClaude(found, await projectName($), narrowed, asked, await $.clock.now()) }
     }
     const lines = found.slice(0, Math.min(asked ?? 30, 100)).map(entryLine)
 
@@ -608,7 +612,7 @@ export const register: Register = on => {
       return say(`HAC text level is ${value}.`)
     }
     if (word === 'export') {
-      const list = live(await loadRecord($, await projectKey($)))
+      const list = current(await loadRecord($, await projectKey($)))
       if (list.length === 0) return say('No decisions on record for this project yet.')
       const log = exportMarkdown(list, await projectName($), await $.clock.now())
       // Asked from the phone, a copy would land on the computer's clipboard: the log is shown instead.
@@ -760,7 +764,7 @@ export const register: Register = on => {
         const d = p.request.reqId === reqId && p.answers === undefined ? p.request.decisions.find(x => x.id === did) : undefined
         const fitted = d === undefined ? undefined : fit(d, p.draft[d.id])
 
-        return fitted === undefined ? p : { ...p, draft: { ...p.draft, [d!.id]: fitted } }
+        return fitted === undefined ? p : { ...p, draft: { ...p.draft, [d!.id]: fitted }, touched: [...new Set([...p.touched, d!.id])] }
       }),
     )
     if ((await read($, panelAtom)).editing === reqId) {

@@ -6,7 +6,7 @@ The details behind the [README](../README.md).
 
 - Claude calls the `decide` tool whenever it would otherwise list options in text. Its built-in question box is drawn as cards too.
 - `/hac` opens the panel (Decide, Record, Looks, Settings). `/hac on` and `/hac off` switch the mod. `/hac text minimal|standard|full` sets how much each card says, and `/hac tone 1-5` sets how playful Claude's wording is.
-- Under every question: Choose, Decide for me, Park for later, Add a note, Something else, Dismiss. A question that is hard to undo (a one-way door) starts with nothing chosen and has no Decide for me or Park: the pick is yours. The same goes for a question whose recommended or default answer is an option marked risky: Claude can't choose it for you, or go on with it while the question is parked.
+- Under every question: Choose, Decide for me, Park for later, Add a note, Something else, Dismiss. A question that is hard to undo (a one-way door) starts with nothing chosen (a ranking starts in the order it was listed) and has no Decide for me or Park: the pick is yours. The same goes for a question whose recommended or default answer is an option marked risky: Claude can't choose it for you, or go on with it while the question is parked.
 - Those same questions (hard to undo, or with a risky pick or default) also ask **What assumption are we betting on? (optional)**. What you write goes to Claude with your answer and is kept on the record, so you can look at the choice again if it turns out wrong.
 - When Claude's own question box answers itself because you were away, the answer is kept as parked, so it reads as provisional.
 
@@ -17,8 +17,8 @@ The details behind the [README](../README.md).
 - **slider**: how much, on a scale. On the desktop app drag or click along the line, or use − and ＋; elsewhere press a stop.
 - **dial**: one level on a gauge. On the desktop app turn it: drag the knob, click along the arc, or take the colored face and turn it; − and ＋ work too. Elsewhere press a stop.
 - **map2x2**: a point between two trade-offs. On the desktop app drag the point, or press anywhere on the map; elsewhere press a cell.
-- **rank**: a list to put in order of priority. Press ↑ and ↓ beside an item to move it; it works the same on the desktop app and in the terminal. A ranking that is hard to undo starts in the order the items were listed, and says so.
-- **allocate**: a budget, or 100%, to split between things. Press − and ＋ beside each one, or on the desktop app drag its line. A line below says how much is remaining or over, and **Rebalance** scales the parts to the total, keeping their proportions. Choose works once the parts add up to the total exactly. A split that is hard to undo starts at zero.
+- **rank**: a list to put in order of priority. Press ↑ and ↓ beside an item to move it; it works the same on the desktop app and in the terminal. A ranking that is hard to undo starts in the order the items were listed, and says so. Choose accepts that order as it stands, so check it first.
+- **allocate**: a budget, or 100%, to split between things. Press − and ＋ beside each one, or on the desktop app drag its line. A line below says how much is remaining or over, and **Rebalance** scales the parts to the total, keeping their proportions. The last press takes or gives only what is missing. Choose works once the parts add up to the total exactly. A split that is hard to undo starts at zero.
 
 ## Settings
 
@@ -49,7 +49,7 @@ To make your own: tell Claude the look you want and it saves one for you, or pre
 
 An answer Claude later reopened is greyed and says which one replaced it. **Remove** takes a test or outdated answer off the record, after asking: Claude stops seeing it, and the answer stops counting toward your habits. Removed answers wait under the Removed filter, where **Bring back** restores them.
 
-**Export Markdown** copies the decisions the current filter shows as a Markdown log: a table (ID, date, decision, choice, by, door, status), then the notes, the assumptions and the earlier answers. Where nothing can be copied, the log is shown to select by hand. `/hac export` does the same for the whole project, and prints the log when it can't copy it or when you write from the phone. You can also ask Claude for it: "give me my HAC decisions as Markdown". Removed answers are never in the log.
+**Export Markdown** copies the decisions the current filter shows as a Markdown log: a table (ID, date, decision, choice, by, door, status), then the notes, the assumptions and the earlier answers. Where nothing can be copied, the log is shown to select by hand. `/hac export` does the same for the whole project, and prints the log when it can't copy it or when you write from the phone. You can also ask Claude for it: "give me my HAC decisions as Markdown". A long record may not fit in what Claude can read at once; the log then says how many it holds, and `/hac export` gives all of them. Removed answers are never in the log.
 
 A record belongs to a project folder, and the Record tab says which. In a git repository, its worktrees and subfolders share the repository's record. Sessions started without a folder share one record. Settings, looks and records are shared by every session: a change made in one is kept when another saves.
 

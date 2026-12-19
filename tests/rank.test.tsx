@@ -45,6 +45,56 @@ test('a one-way ranking starts as listed, says it is not ranked, and leaves it t
   await ui.unmount()
 })
 
+test('two quick presses, before the pane is drawn again, both count', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, { ...RANK, decisions: [{ ...RANK.decisions[0], recommendation: undefined }] })
+  const ui = await $.ui.mount(questionPane('tu1'))
+  await Promise.all([ui.press({ key: 'd1/i3/up' }), ui.press({ key: 'd1/i3/up' })])
+  await ui.press({ key: 'choose' })
+  await call
+  expect(record(w)[0]).toMatchObject({ value: ['i3', 'i1', 'i2'] })
+  await ui.unmount()
+})
+
+test('"not ranked yet" goes once the person ranks, even back to the listed order, and never shows on the record', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, oneWay)
+  const ui = await $.ui.mount(questionPane('tu1'))
+  // Nothing moves past the end, so nothing is ranked by that.
+  await ui.press({ key: 'd1/i1/up' })
+  expect(await ui.find({ text: /not ranked yet/ })).toBeDefined()
+  await ui.press({ key: 'd1/i1/down' })
+  await ui.press({ key: 'd1/i1/up' })
+  expect(await ui.find({ text: /1\. Speed/ })).toBeDefined()
+  expect(await ui.find({ text: /not ranked yet/ })).toBeUndefined()
+  await ui.press({ key: 'choose' })
+  await call
+  await ui.unmount()
+
+  await $.command.run({ command: 'hac', args: 'record' } as never)
+  const panel = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+  await panel.press({ key: 'edit-e1' })
+  expect(await panel.find({ text: /1\. Speed/ })).toBeDefined()
+  expect(await panel.find({ text: /not ranked yet/ })).toBeUndefined()
+  await panel.unmount()
+})
+
+for (const [by, value] of [['dismissed', null], ['typed', 'A first']] as const) {
+  test(`a ${by} ranking opened on the record is saved in the order it shows`, async ($, on) => {
+    const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
+    const w = world(on, { [RECORD_KEY]: [entry('e1', { value, by, status: by === 'typed' ? 'decided' : 'dismissed' }, { kind: 'rank', options: undefined, items })] })
+    await $.session.start(START)
+    await $.command.run({ command: 'hac', args: 'record' } as never)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+    await ui.press({ key: 'edit-e1' })
+    await ui.press({ key: 'save' })
+    expect(record(w)[0]).toMatchObject({ value: ['a', 'b'], by: 'user', status: 'decided' })
+    await ui.unmount()
+  })
+}
+
 test('a ranking on the record can be put in another order', async ($, on) => {
   const items = [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }]
   const w = world(on, { [RECORD_KEY]: [entry('e1', { value: ['a', 'b'] }, { kind: 'rank', options: undefined, items })] })
@@ -57,5 +107,24 @@ test('a ranking on the record can be put in another order', async ($, on) => {
 
   expect(record(w)[0]).toMatchObject({ value: ['b', 'a'] })
   expect(w.prompts[0]).toContain('from #1 A → #2 B to #1 B → #2 A')
+  await ui.unmount()
+})
+
+test('quick presses on a slider, on switches and on several cards all count too', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const { call } = await ask($, w, {
+    title: 'T',
+    decisions: [
+      { kind: 'slider', prompt: 'How much?', min: 0, max: 100, step: 5, default: 50 },
+      { kind: 'switches', prompt: 'Which on?', items: ['A', 'B'] },
+      { kind: 'cards', prompt: 'Which ones?', multi: true, options: ['X', 'Y', 'Z'] },
+    ],
+  })
+  const ui = await $.ui.mount(questionPane('tu1'))
+  await Promise.all(['d1/plus', 'd1/plus', 'd2/i1', 'd2/i2', 'd3/o1', 'd3/o3'].map(key => ui.press({ key })))
+  await ui.press({ key: 'choose' })
+  await call
+  expect(record(w).map(e => e.value)).toEqual([['o1', 'o3'], { i1: true, i2: true }, 60])
   await ui.unmount()
 })

@@ -7,11 +7,13 @@ import type { Entry } from '../types'
 import { DECISIONS, PANE, RECORD_KEY, START, ask, entry, questionPane, record, world } from './kit'
 
 const DAY = 86_400_000
+// Noon, so that the day is the same one in most time zones.
+const NOON = DAY / 2
 const ENTRIES = [
-  entry('e3', { by: 'parked', status: 'parked', at: 2 * DAY }, { prompt: 'This | that?' }),
+  entry('e3', { by: 'parked', status: 'parked', at: 2 * DAY + NOON }, { prompt: 'This | that?' }),
   entry('e2', {
-    at: DAY, value: 'o2', note: 'line one\n# not a heading', assumption: 'RSS still matters',
-    history: [{ at: 0, value: 'o1', by: 'claude' }],
+    at: DAY + NOON, value: 'o2', note: 'line one\n# not a heading', assumption: 'RSS still matters',
+    history: [{ at: NOON, value: 'o1', by: 'claude' }],
   }, { door: 'one-way' }),
   entry('e1', { status: 'removed', title: 'Gone' }),
 ]
@@ -29,7 +31,7 @@ const clipboard = (on: On, isCopied: boolean): string[] => {
 }
 
 test('the Markdown log is a table, then the notes, assumptions and earlier answers', () => {
-  expect(exportMarkdown(ENTRIES as never as Entry[], 'proj', 3 * DAY)).toBe(
+  expect(exportMarkdown(ENTRIES as never as Entry[], 'proj', 3 * DAY + NOON)).toBe(
     `# Decision Log: proj
 
 _Exported 1970-01-04 from HumanAgentCollab (HAC) · 2 decisions: 1 decided, 1 parked, 1 one-way_
@@ -69,6 +71,13 @@ test('the decisions tool gives the log whole, or narrowed as asked', async ($, o
   expect(rows(await run({ format: 'markdown' }))).toBe(120)
   expect(rows(await run({ format: 'markdown', limit: 3 }))).toBe(3)
   expect(rows(await run({ format: 'markdown', query: 'zebras' }))).toBe(1)
+  // The heading says what a part is a part of.
+  const heading = async (input: object): Promise<string> => (await run({ format: 'markdown', ...input })).split('\n')[0]!
+  expect(await heading({})).toBe('# Decision Log: proj')
+  expect(await heading({ limit: 3, status: 'decided' })).toBe('# Decision Log: proj · decided · newest 3 of 120')
+  expect(await heading({ query: 'zebras' })).toBe('# Decision Log: proj · matching "zebras"')
+  expect(await run({ format: 'markdown', query: 'lions' })).toBe('No decisions on record match.')
+  expect((await run({ limit: 500 })).split('\n')).toHaveLength(100)
   expect((await run({})).split('\n')).toHaveLength(30)
 })
 
@@ -161,7 +170,7 @@ test('the field shows when the door is one-way or the pick or default is risky, 
   }
 })
 
-test('each guarded decision keeps its own assumption; one left blank adds nothing', () => {
+test('an assumption is kept without its spare spaces; one left blank adds nothing', () => {
   const got = normalize(choice({ door: 'one-way' }), 0, 'r')
   if ('error' in got) throw new Error(got.error)
   const add = (assumption?: string) => addEntries([], got.request, [{ id: 'd1', value: 'o1', by: 'user', ...(assumption === undefined ? {} : { assumption }) }], 's', 0)[0]!
@@ -171,4 +180,112 @@ test('each guarded decision keeps its own assumption; one left blank adds nothin
   expect(entryLine(add())).not.toContain('assumption')
   expect(matchesQuery(add('It holds'), 'holds')).toBe(true)
   expect(summarize(got.request, [{ id: 'd1', value: 'o1', by: 'user', assumption: ' ' }])).not.toContain('Assumption')
+})
+
+test('what was typed stays whole and plain in the log: no HTML, image, link or emphasis of its own, and no cut', () => {
+  const long = `${'x'.repeat(400)} but only if "legal" signs off`
+  const log = exportMarkdown(
+    [
+      entry('e1', { value: long, by: 'typed', title: '![p](https://host/p.png)', assumption: 'one\n# two <b>', history: [{ at: NOON, value: long, by: 'typed' }, { at: NOON, value: null, by: 'dismissed' }] }, { prompt: 'Map<string> or [a](b)? C:\\|x *y* _z_ snake_case R&D &lt;' }),
+    ] as never,
+    'a\nb',
+    NOON,
+  )
+
+  expect(log.split('\n')[0]).toBe('# Decision Log: a b')
+  expect(log).toContain('Map\\<string> or \\[a\\](b)? C:\\\\\\|x \\*y\\* \\_z\\_ snake_case R&D \\&lt;')
+  expect(log).toContain('!\\[p\\](https')
+  expect(log).toContain('- **Assumption:** one # two \\<b>\n')
+  expect(log.split(`"${long}"`)).toHaveLength(4)
+  expect(log).toContain('- **Before:** — (dismissed, 1970-01-01)')
+})
+
+test('an entry with only earlier answers is told below the table, and what is not in force says so', () => {
+  const log = exportMarkdown(
+    [
+      entry('e3', { history: [{ at: NOON, value: 'o2', by: 'user' }] }),
+      entry('e2', { status: 'superseded', supersededBy: 'e3', note: 'n' }),
+      entry('e1', { status: 'parked', by: 'parked', note: 'n' }),
+    ] as never,
+    'p',
+    NOON,
+  )
+
+  expect(log).toContain('### e3: Archive · Where?\n\n- **Current choice:**')
+  expect(log).toContain('- **Choice, superseded by e3:**')
+  expect(log).toContain('- **Provisional choice:**')
+})
+
+test('an answer whose replacement was removed stands again, in the log and for Claude', async ($, on) => {
+  const copied = clipboard(on, true)
+  world(on, {
+    [RECORD_KEY]: [
+      entry('e4', { status: 'removed', wasStatus: 'decided' }),
+      entry('e3', {}),
+      entry('e2', { status: 'superseded', supersededBy: 'e4' }),
+      entry('e1', { status: 'superseded', supersededBy: 'e3' }),
+    ],
+  })
+  await $.session.start(START)
+  await $.command.run({ command: 'hac', args: 'export', origin: { kind: 'composer' } } as never)
+  const lines = ((await $.tool.run({ tool: DECISIONS, status: 'decided' } as never)) as unknown as { result: string }).result
+  await $.command.run({ command: 'hac', args: 'record' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+  await ui.press({ key: 'export' })
+
+  expect(copied).toHaveLength(2)
+  for (const log of copied) {
+    expect(log).toContain('2 decided')
+    expect(log).not.toContain('e4')
+    expect(log).toContain('superseded by e3')
+  }
+  expect(lines).toMatch(/^e3 · decided .*\ne2 · decided [^\n]*$/)
+  await ui.unmount()
+})
+
+const LONG = Array.from({ length: 60 }, (_, i) => entry(`e${60 - i}`, { note: 'n'.repeat(1500) }))
+
+test('a log too long for Claude is cut to the newest that fit, and says so', async ($, on) => {
+  world(on, { [RECORD_KEY]: LONG })
+  await $.session.start(START)
+  const { result } = (await $.tool.run({ tool: DECISIONS, format: 'markdown' } as never)) as unknown as { result: string }
+  const n = Number(/^Only the newest (\d+) fit here\./.exec(result)?.[1])
+
+  expect(n).toBeGreaterThan(15)
+  expect(n).toBeLessThan(60)
+  expect(result).toContain(`# Decision Log: proj · newest ${n} of 60\n`)
+  expect(result).toContain('| e60 |')
+  expect(result.length).toBeLessThan(40_200)
+})
+
+test('a log too long to show on the Record tab is not drawn, and points to /hac export', async ($, on) => {
+  clipboard(on, false)
+  world(on, { [RECORD_KEY]: LONG })
+  await $.session.start(START)
+  await $.command.run({ command: 'hac', args: 'record' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as const)
+  await ui.press({ key: 'export' })
+
+  expect(await ui.find({ text: /too long to show here/ })).toBeDefined()
+  expect(await ui.find({ type: 'Code' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('several decisions in one question each keep their own assumption, entered or only typed', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const options = ['Yes', 'No']
+  const { call } = await ask($, w, {
+    title: 'T',
+    decisions: [{ prompt: 'A?', door: 'one-way', options }, { prompt: 'B?', door: 'one-way', options }, { prompt: 'C?', options }],
+  })
+  const ui = await $.ui.mount(questionPane('tu1'))
+  expect(await ui.find({ key: 'assume-d3' })).toBeUndefined()
+  await ui.input({ key: 'assume-d1', text: 'first', kind: 'change' })
+  await ui.input({ key: 'assume-d2', text: 'second' })
+  for (const key of ['d1/o1', 'd2/o1', 'd3/o1', 'choose']) await ui.press({ key })
+  await call
+
+  expect(record(w).map(e => (e as { assumption?: string }).assumption)).toEqual([undefined, 'second', 'first'])
+  await ui.unmount()
 })

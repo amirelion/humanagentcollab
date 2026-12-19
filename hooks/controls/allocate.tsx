@@ -10,7 +10,7 @@ export const allocate: Control = {
   kind: 'allocate',
   sits: 'inline',
   guidance:
-    'allocate: split a budget, time or 100% between things. Supply `items` (2 to 12 buckets, each a label and, where it helps, a detail) and, when it is not 100%, the `total` with its `unit` and a `step`; a recommendation or default is `{ itemId: number }` and must add up to the total exactly.',
+    'allocate: split a budget, time or 100% between things. Supply `items` (2 to 12 buckets, each a label and, where it helps, a detail) and, when it is not 100%, the `total` with its `unit` and a `step` (1 for things that cannot be cut up, such as people); a recommendation or default is `{ itemId: number }` and must add up to the total exactly.',
   draw,
 }
 
@@ -23,8 +23,15 @@ function draw(ctx: DrawCtx): RenderElement {
   const canDrag = ctx.surface === 'desktop' && Client !== undefined
 
   // A plain step, not a snap to the scale: taking 5 from one and giving it to another keeps the total.
-  const give = (id: string, by: number): Promise<void> =>
-    ctx.set({ ...parts, [id]: Number(Math.min(total, Math.max(0, parts[id]! + by)).toFixed(6)) })
+  // The last step is a shorter one where less than a whole step is missing, so the total can always be met.
+  const give = (id: string, by: 1 | -1): Promise<void> =>
+    ctx.set(now => {
+      const was = partsOf(d, now)
+      const missing = leftOf(d, was) * by
+      const size = missing > 0 && missing < step ? missing : step
+
+      return { ...was, [id]: Number(Math.min(total, Math.max(0, was[id]! + by * size)).toFixed(6)) }
+    })
 
   return (
     <Box flexDirection="column" gap={0}>
@@ -54,9 +61,9 @@ function draw(ctx: DrawCtx): RenderElement {
                 />
               ) : undefined,
               <Box flexDirection="row" gap={1}>
-                <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/minus`} label="−" dimColor={value <= 0} onPress={() => give(item.id, -step)} />
+                <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/minus`} label="−" dimColor={value <= 0} onPress={() => give(item.id, -1)} />
                 <Text weight="semibold">{`${num(value)}${unit}`}</Text>
-                <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/plus`} label="＋" dimColor={value >= total} onPress={() => give(item.id, step)} />
+                <Button key={`${ctx.pre ?? ''}${d.id}/${item.id}/plus`} label="＋" dimColor={value >= total} onPress={() => give(item.id, 1)} />
               </Box>,
             )}
           </Box>
@@ -72,7 +79,7 @@ function draw(ctx: DrawCtx): RenderElement {
                 : `${num(-left)}${unit} over ${num(total)}${unit}`}
           </Text>,
           left === 0 ? undefined : (
-            <Button key={`${ctx.pre ?? ''}${d.id}/rebalance`} label={`Rebalance to ${num(total)}${unit}`} onPress={() => ctx.set(rebalance(d, parts))} />
+            <Button key={`${ctx.pre ?? ''}${d.id}/rebalance`} label={`Rebalance to ${num(total)}${unit}`} onPress={() => ctx.set(now => rebalance(d, now))} />
           ),
         )}
       </Box>

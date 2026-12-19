@@ -7,7 +7,7 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { exportMarkdown } from './export'
-import { accent, changeEntry, filterEntries, isAnswered, live, missingText, retally, reworkText, setRemovedIn, untally, whoLine } from './model'
+import { accent, changeEntry, current, day, filterEntries, isAnswered, live, missingText, orderOf, retally, reworkText, setRemovedIn, shapeOf, untally, whoLine } from './model'
 import { thumbs } from './feedback'
 import { lookFor } from './looks'
 import { changeRecord, clearRecord, loadPatterns, loadRecord, projectKey, projectName, savePatterns } from './store'
@@ -31,7 +31,6 @@ const FILTERS: readonly { id: PanelView['filter']; label: string }[] = [
 ]
 
 const isSame = (a: Json | undefined, b: Json | undefined): boolean => JSON.stringify(a) === JSON.stringify(b)
-const day = (at: number): string => new Date(at).toISOString().slice(0, 10)
 
 // The color of the option an entry settled on, so the list reads at a glance.
 function colorOf(e: Entry, look: Look, isReplaced = false): string {
@@ -128,7 +127,9 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
     const value = view.draft === undefined ? e.value : view.draft
     const save = async (): Promise<void> => {
       const fresh = await read($, panelAtom)
-      const next = fresh.draft === undefined ? e.value : fresh.draft
+      // A ranking dismissed or answered in words is drawn in an order all the same: that order is what Save keeps.
+      const shown = shapeOf(e.decision) === 'order' ? orderOf(e.decision, e.value) : e.value
+      const next = fresh.draft === undefined ? shown : fresh.draft
       if (!isAnswered(e.decision, next)) {
         return void $.ui.toast(missingText(e.decision))
       }
@@ -152,8 +153,10 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
             settings: settings.text === 'minimal' ? { ...settings, text: 'standard' } : settings,
             open: view.open ?? [],
             reqId: e.id,
-            set: async (next: Json) => {
-              await update($, panelAtom, v => ({ ...v, draft: next }))
+            set: async next => {
+              await update($, panelAtom, v =>
+                v.editing === e.id ? { ...v, draft: typeof next === 'function' ? next(v.draft === undefined ? e.value : v.draft) : next } : v,
+              )
             },
             toggleOpen: async (key: string) => {
               await update($, panelAtom, v => {
@@ -185,7 +188,7 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
   }
 
   // The log holds what the filter shows; removed answers are never in it.
-  const logged = live(list)
+  const logged = current(all).filter(e => list.some(x => x.id === e.id))
   const filterName = FILTERS.find(f => f.id === view.filter)?.label ?? 'All'
   const scope = `${await projectName($)}${view.filter === 'all' ? '' : ` · ${filterName}`}`
   const exportLog = async (from: RenderSurface): Promise<void> => {

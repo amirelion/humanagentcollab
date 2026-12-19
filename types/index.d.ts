@@ -66,6 +66,8 @@ export type Pending = {
   assumptions: { [id: string]: string }
   open: string[]
   other: { [id: string]: string }
+  /** The decisions the person has set something on. */
+  touched: string[]
   answers?: Answer[]
 }
 export type Entry = {

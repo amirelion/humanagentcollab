@@ -127,6 +127,19 @@ export function leftOf(d: Decision, v: unknown): number {
   return tidy((d.total ?? 100) - sum)
 }
 
+// Twenty steps or so make a split quick to set. Round ones that fit the total
+// a whole number of times are looked for, and first those that also fit an equal share.
+function stepFor(total: number, count: number): number {
+  if (total === 100) return 5
+  const fits = (n: number, step: number): boolean => Math.abs(n / step - Math.round(n / step)) < 1e-6
+  const tens = Math.floor(Math.log10(total))
+  const round = [tens - 3, tens - 2, tens - 1, tens].flatMap(p => (p >= 1 ? [1, 2, 2.5, 5] : [1, 2, 5]).map(n => tidy(n * 10 ** p)))
+  const byFit = round.filter(s => s > 0).sort((a, b) => Math.abs(Math.log(total / a / 20)) - Math.abs(Math.log(total / b / 20)))
+  const whole = byFit.filter(s => total / s >= 10 && total / s <= 200 && fits(total, s))
+
+  return whole.find(s => total / s <= 100 && fits(total / count, s)) ?? whole[0] ?? byFit[0] ?? total / 20
+}
+
 /**
  * The parts scaled to add up to the total exactly, in whole steps, keeping
  * their proportions: an item at 0 stays at 0. With nothing given out yet,
@@ -135,8 +148,12 @@ export function leftOf(d: Decision, v: unknown): number {
 export function rebalance(d: Decision, v?: unknown): Record<string, number> {
   const items = d.items ?? []
   const [total, step] = [d.total ?? 100, d.step ?? 5]
-  const given = Object.values(partsOf(d, v))
+  // Read item by item: an object lists ids that are numbers, such as years, in an order of its own.
+  const now = partsOf(d, v)
+  const given = items.map(i => now[i.id]!)
   const sum = given.reduce((a, b) => a + b, 0)
+  // Equal shares that come out whole are given as they are, whatever the step.
+  if (sum === 0 && Number.isInteger(total / items.length)) return Object.fromEntries(items.map(i => [i.id, total / items.length]))
   const exact = given.map(n => ((sum > 0 ? n / sum : 1 / items.length) * total) / step)
   const steps = exact.map(n => Math.floor(n + 1e-9))
   // The steps lost to rounding down go to the items that lost the most by it.
@@ -203,7 +220,9 @@ function coerce(d: Decision, raw: unknown): Json | undefined {
         return (d.items?.find(i => i.id === v) ?? d.items?.find(i => i.label.toLowerCase() === wanted))?.id
       })
 
-      return named.some(id => id !== undefined) ? orderOf(d, named) : undefined
+      // Items left out go last, but a name that fits none is no order to go by: guessing
+      // would show Claude's first choice at the bottom, as its pick.
+      return named.length > 0 && named.every(id => id !== undefined) ? orderOf(d, named) : undefined
     }
     case 'allocation': {
       if (!isObject(raw)) return undefined
@@ -317,9 +336,7 @@ function decision(raw: unknown, index: number, taken: Set<string>): Decision | s
       const total = num(raw.total)
       const step = num(raw.step)
       d.total = total !== undefined && total > 0 ? total : 100
-      // Steps of 5 suit 100; another total is cut into about twenty.
-      const usual = d.total < 1 ? d.total / 20 : Math.max(1, Math.round(d.total / 20))
-      d.step = step !== undefined && step > 0 && step <= d.total ? step : usual
+      d.step = step !== undefined && step > 0 && step <= d.total ? step : stepFor(d.total, items.length)
       d.unit = text(raw.unit, 16) ?? '%'
       break
     }
@@ -478,23 +495,23 @@ export function quoted(text: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
-/** A value in words, for Claude and for the record. */
-export function valueText(d: Decision, v: Json | undefined): string {
+/** A value in words, for Claude and for the record; `said` writes out what a person typed, and the names of options. */
+export function valueText(d: Decision, v: Json | undefined, said: (text: string) => string = quoted): string {
   if (v === undefined || v === null) return 'nothing'
   switch (shapeOf(d)) {
     case 'options': {
-      const name = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
+      const name = (id: Json): string => said(d.options?.find(o => o.id === id)?.label ?? String(id))
 
       return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
     }
     case 'items': {
-      if (!isObject(v)) return quoted(String(v))
+      if (!isObject(v)) return said(String(v))
       const picked = v
 
       return (d.items ?? []).map(i => `${i.label}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
     }
     case 'range': {
-      if (typeof v !== 'number') return quoted(String(v))
+      if (typeof v !== 'number') return said(String(v))
       const ends =
         d.minLabel !== undefined || d.maxLabel !== undefined
           ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
@@ -503,17 +520,17 @@ export function valueText(d: Decision, v: Json | undefined): string {
       return `${v}${d.unit ?? ''}${ends}`
     }
     case 'point': {
-      if (!isObject(v)) return quoted(String(v))
+      if (!isObject(v)) return said(String(v))
 
       return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
     case 'order': {
-      if (!Array.isArray(v)) return quoted(String(v))
+      if (!Array.isArray(v)) return said(String(v))
 
       return v.map((id, i) => `#${i + 1} ${d.items?.find(x => x.id === id)?.label ?? String(id)}`).join(' → ')
     }
     case 'allocation': {
-      if (!isObject(v)) return quoted(String(v))
+      if (!isObject(v)) return said(String(v))
       const parts = partsOf(d, v)
 
       return (d.items ?? []).map(i => `${i.label}: ${parts[i.id]}${d.unit ?? ''}`).join('; ')
@@ -759,9 +776,28 @@ export function shownLine(request: Request, answers: Answer[]): string {
   return unique.length > 3 ? `${unique.slice(0, 3).join(' · ')} · +${unique.length - 3} more` : unique.join(' · ')
 }
 
-/** The record narrowed by one of the Record tab's filters. */
 /** The entries that count: all but the ones the person removed. */
 export const live = (list: Entry[]): Entry[] => list.filter(e => e.status !== 'removed')
+
+/**
+ * The entries that count, as they stand now: one whose replacement was removed
+ * is open again, as the Record tab shows it. Give it the whole record.
+ */
+export function current(list: Entry[]): Entry[] {
+  const out = live(list)
+  const ids = new Set(out.map(e => e.id))
+
+  return out.map(e =>
+    e.status === 'superseded' && e.supersededBy !== undefined && !ids.has(e.supersededBy) ? { ...e, status: statusOf(e.by) } : e,
+  )
+}
+
+/** The day something happened, where the person is. */
+export function day(at: number): string {
+  const t = new Date(at)
+
+  return [t.getFullYear(), t.getMonth() + 1, t.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+}
 
 /**
  * The record with one entry removed (kept, as it was, to be brought back) or
@@ -824,6 +860,7 @@ export function untally(p: Patterns, e: Entry): Patterns {
   }
 }
 
+/** The record narrowed by one of the Record tab's filters. */
 export function filterEntries(list: Entry[], filter: 'all' | 'parked' | 'claude' | 'one-way' | 'removed'): Entry[] {
   if (filter === 'removed') return list.filter(e => e.status === 'removed')
   list = live(list)

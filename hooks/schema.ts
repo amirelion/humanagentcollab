@@ -49,7 +49,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           },
           recommendation: {
             type: 'object',
-            description: 'Your pick: `value` as the control gives it (an option label or id; a list for multi; a number; {x, y}; {itemId: true|false} for switches; a list of item ids or labels, first to last, for rank; {itemId: number} adding up to `total` for allocate, or it is dropped).',
+            description: 'Your pick: `value` as the control gives it (an option label or id; a list for multi; a number; {x, y}; {itemId: true|false} for switches; a list of item ids or exact labels, first to last, for rank (one that fits no item drops the pick); {itemId: number} adding up to `total` for allocate, or it is dropped).',
             properties: { value: {}, confidence: { type: 'number', description: '0 to 100.' }, reason: { type: 'string', description: 'One line.' } },
           },
           default: { description: 'What you will go on with if the person parks this decision. Same form as recommendation.value.' },
@@ -63,7 +63,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           },
           min: { type: 'number' },
           max: { type: 'number' },
-          step: { type: 'number' },
+          step: { type: 'number', description: 'How much one press changes. Left out: a tenth of a slider or dial; for allocate, 5 for a total of 100 and a round step that fits any other total, which can be a fraction, so give 1 for things that cannot be cut up.' },
           total: { type: 'number', description: 'For allocate: what the parts must add up to; default 100.' },
           unit: { type: 'string', description: 'Shown after the number: %, h, $. For allocate it is % when left out, so give it with any other total.' },
           minLabel: { type: 'string', description: 'What the low end means.' },
@@ -100,7 +100,7 @@ export const DECISIONS_SCHEMA: Record<string, unknown> = {
   properties: {
     query: { type: 'string', description: 'Optional words to look for in the titles, prompts, notes and assumptions.' },
     status: { type: 'string', enum: ['decided', 'parked', 'dismissed', 'superseded'], description: 'Optional: only entries in this state.' },
-    limit: { type: 'number', description: 'How many to return, newest first; default 30, or all of them as markdown.' },
+    limit: { type: 'number', description: 'How many to return, newest first; default 30, or as markdown all that fit in about 40,000 characters.' },
     format: { type: 'string', enum: ['lines', 'markdown'], description: 'markdown returns a decision log to save or share: a table, then the notes, assumptions and revisions. Default lines.' },
     feedback: { type: 'boolean', description: "True returns instead the user's likes and dislikes of how HAC asked in this project: the counts, the reasons, the last dislikes." },
   },

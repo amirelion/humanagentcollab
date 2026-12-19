@@ -23,9 +23,9 @@ test('rank and allocate need at least two items', () => {
   }
 })
 
-test("a ranking named by label or id is kept by id, repeats dropped and missing items last; one naming nothing is dropped", () => {
-  expect(rank({ recommendation: { value: ['content', 'a', 'c', 'ghost'] } }).recommendation?.value).toEqual(['c', 'a', 'b'])
-  expect(rank({ default: ['ghost'] }).default).toBeUndefined()
+test("a ranking named by label or id is kept by id, repeats dropped and missing items last; one with a name that fits nothing is dropped", () => {
+  expect(rank({ recommendation: { value: ['content', 'a', 'c'] } }).recommendation?.value).toEqual(['c', 'a', 'b'])
+  for (const bad of [['ghost'], ['Content', 'Ad', 'Events'], []]) expect(rank({ default: bad }).default, JSON.stringify(bad)).toBeUndefined()
   expect(rank({ default: 'a' }).default).toBeUndefined()
 })
 
@@ -104,4 +104,35 @@ test('a split of thousands reads a comma inside a number, and a tiny total still
   const r = request({ kind: 'allocate', items: ABC.slice(0, 2), total: 8000, unit: '$' })
   expect(fromBox(r, { answers: { 'Q?': '$5,000 / $3,000' } })).toEqual([{ id: 'd1', value: { a: 5000, b: 3000 }, by: 'user' }])
   for (const total of [1, 2, 3]) expect(toAsk(request({ kind: 'allocate', items: ABC.slice(0, 2), total, unit: ' h' }))![0]!.options.length, String(total)).toBeGreaterThan(1)
+})
+
+test('a split with no step gets a round one that fits its total, so equal shares are equal and nobody starts on nothing', () => {
+  const of = (total: number, n: number): Decision => made({ kind: 'allocate', total, unit: 'h', items: Array.from({ length: n }, (_, i) => `I${i}`) })
+  for (const [total, n, share] of [[50, 2, 25], [70, 2, 35], [250, 2, 125], [750, 2, 375], [30, 2, 15], [7, 2, 3.5], [1, 2, 0.5], [0.5, 2, 0.25], [1234, 2, 617], [100, 4, 25]] as const) {
+    expect(Object.values(rebalance(of(total, n))), `${total} by ${n}`).toEqual(Array(n).fill(share))
+  }
+  for (const total of [0.01, 0.5, 1, 1.5, 2, 2.5, 5, 10, 37, 50, 99.5, 101, 1234, 8000]) {
+    for (let n = 2; n <= 12; n++) {
+      const d = of(total, n)
+      const even = rebalance(d)
+      expect(isAnswered(d, even), `${total} by ${n}`).toBe(true)
+      expect(Math.min(...Object.values(even)), `${total} by ${n}`).toBeGreaterThan(0)
+    }
+  }
+  // A step Claude gives stands.
+  expect(made({ kind: 'allocate', total: 3, step: 1, items: ['A', 'B'] }).step).toBe(1)
+})
+
+test('items named by numbers keep their own shares, whatever order the numbers come in', () => {
+  const d = made({ kind: 'allocate', items: [{ id: '2026', label: 'Y26' }, { id: '2025', label: 'Y25' }] })
+  expect(rebalance(d, { 2026: 80, 2025: 40 })).toEqual({ 2026: 65, 2025: 35 })
+  const [q] = toAsk(request({ kind: 'allocate', items: [{ id: '2026', label: 'Y26' }, { id: '2025', label: 'Y25' }] }))!
+  expect(q!.options[q!.descriptions.indexOf('Most to Y26')]).toBe('60% / 40%')
+})
+
+test("a split offered in the standard box is that split when picked, however its numbers are rounded; one that is not even is not called so", () => {
+  const thirds = { a: 100 / 3, b: 100 / 3, c: 100 / 3 }
+  const r = request({ kind: 'allocate', items: ABC, recommendation: { value: thirds } })
+  expect(fromBox(r, { answers: { 'Q?': toAsk(r)![0]!.options[0]! } })).toEqual([{ id: 'd1', value: thirds, by: 'user' }])
+  expect(toAsk(r)![0]!.descriptions[1]).toBe('As even as steps of 5 allow')
 })
