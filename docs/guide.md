@@ -7,6 +7,7 @@ The details behind the [README](../README.md).
 - Claude calls the `decide` tool whenever it would otherwise list options in text. Its built-in question box is drawn as cards too.
 - `/hac` opens the panel (Decide, Record, Looks, Settings). `/hac on` and `/hac off` switch the mod. `/hac text minimal|standard|full` sets how much each card says, and `/hac tone 1-5` sets how playful Claude's wording is.
 - Under every question: Choose, Decide for me, Park for later, Add a note, Something else, Dismiss. A question that is hard to undo (a one-way door) starts with nothing chosen and has no Decide for me or Park: the pick is yours. The same goes for a question whose recommended or default answer is an option marked risky: Claude can't choose it for you, or go on with it while the question is parked.
+- Those same questions (hard to undo, or with a risky pick or default) also ask **What assumption are we betting on? (optional)**. What you write goes to Claude with your answer and is kept on the record, so you can look at the choice again if it turns out wrong.
 - When Claude's own question box answers itself because you were away, the answer is kept as parked, so it reads as provisional.
 
 ## Controls
@@ -16,6 +17,8 @@ The details behind the [README](../README.md).
 - **slider**: how much, on a scale. On the desktop app drag or click along the line, or use − and ＋; elsewhere press a stop.
 - **dial**: one level on a gauge. On the desktop app turn it: drag the knob, click along the arc, or take the colored face and turn it; − and ＋ work too. Elsewhere press a stop.
 - **map2x2**: a point between two trade-offs. On the desktop app drag the point, or press anywhere on the map; elsewhere press a cell.
+- **rank**: a list to put in order of priority. Press ↑ and ↓ beside an item to move it; it works the same on the desktop app and in the terminal. A ranking that is hard to undo starts in the order the items were listed, and says so.
+- **allocate**: a budget, or 100%, to split between things. Press − and ＋ beside each one, or on the desktop app drag its line. A line below says how much is remaining or over, and **Rebalance** scales the parts to the total, keeping their proportions. Choose works once the parts add up to the total exactly. A split that is hard to undo starts at zero.
 
 ## Settings
 
@@ -46,6 +49,8 @@ To make your own: tell Claude the look you want and it saves one for you, or pre
 
 An answer Claude later reopened is greyed and says which one replaced it. **Remove** takes a test or outdated answer off the record, after asking: Claude stops seeing it, and the answer stops counting toward your habits. Removed answers wait under the Removed filter, where **Bring back** restores them.
 
+**Export Markdown** copies the decisions the current filter shows as a Markdown log: a table (ID, date, decision, choice, by, door, status), then the notes, the assumptions and the earlier answers. Where nothing can be copied, the log is shown to select by hand. `/hac export` does the same for the whole project, and prints the log when it can't copy it or when you write from the phone. You can also ask Claude for it: "give me my HAC decisions as Markdown". Removed answers are never in the log.
+
 A record belongs to a project folder, and the Record tab says which. In a git repository, its worktrees and subfolders share the repository's record. Sessions started without a folder share one record. Settings, looks and records are shared by every session: a change made in one is kept when another saves.
 
 **Clear this project's record**, at the bottom of the Record tab, deletes every decision on record for this project, with its likes and dislikes, after asking. It cannot be undone.
@@ -61,7 +66,7 @@ Under an answered question, and on every entry of the Record tab, 👍 and 👎 
 The phone app and the web show nothing a mod draws when they view a session that runs on your computer: only Claude's standard question reaches them. So HAC steps aside there. After a message sent from the phone, the mod hands Claude a ready-made standard question (each option with a line of description, the risky one and Claude's pick marked), Claude asks it, and the answer is saved to the record under the original decision. Back at the computer, the first message typed there brings the panel back.
 
 - `/hac phone on` always uses the standard box; `/hac phone off` never does; `/hac phone auto` (the default) follows where the last message came from.
-- When the app's screen is away for a moment, the mod waits seven seconds and then asks in the standard box: cards as their labels, switches as a tick list, a slider or dial as a few stops (or type a number), the 2x2 map as its four corners. A decision that is hard to undo goes to Claude's own question instead, which shows a line of description under each option.
+- When the app's screen is away for a moment, the mod waits seven seconds and then asks in the standard box: cards as their labels, switches as a tick list, a slider or dial as a few stops (or type a number), the 2x2 map as its four corners, a ranking as a numbered list where you type the order (`2, 1, 3`, or the names) or take a ready-made one, a split as a few ready-made ones or your own (`50 / 30 / 20`). An order that leaves something out, or a split that misses the total, goes to Claude as your own words. The standard box has no field for an assumption. A decision that is hard to undo goes to Claude's own question instead, which shows a line of description under each option.
 - The desktop app shows a session's panels only while that conversation is open and in front; a question already on screen keeps waiting when you look away.
 - Dismissing a question is final: it is recorded as dismissed and not put to you again in another box.
 
@@ -75,8 +80,8 @@ The Antigravity plugin under [`antigravity/`](../antigravity/README.md) runs HAC
 
 - **First-time tool approval:** The first time Antigravity calls `hac_hac/decide`, select **Yes, and always allow** so visual decision cards render automatically without prompting again.
 - **Three places to view HAC:** Inline in the conversation when a question is asked, in the side pane (**`+` → HAC**), or full-page from the left sidebar (**HAC**).
-- **Two additional controls:** Along with `cards`, `switches`, `slider`, `dial` and `map2x2`, Antigravity HAC adds:
-  - **rank**: drag rows (or press ↑ and ↓) to stack-rank priorities.
+- **The same controls:** Antigravity HAC draws the same seven controls. Two work a little differently there:
+  - **rank**: drag rows, or press ↑ and ↓.
   - **allocate**: split a budget or 100% across buckets with a live remaining/over-budget bar and a one-click **Rebalance** button.
 - **One-way door pre-mortem:** Hard-to-undo decisions include an optional assumption / revisit trigger field stored alongside the entry.
 - **Record extras:** Filter by project or status, click **Change** on any entry to reopen its original visual control (keeping revision history), and click **Export Markdown** to copy a formatted decision log.

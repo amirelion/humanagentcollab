@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Two more visual controls: rank, to put things in order, and allocate, to split a budget or 100%.
+- Export the decision record as a Markdown log: `/hac export`, a button on the Record tab, or ask Claude.
+- A question that is hard to undo, or whose pick is risky, has an optional field for the assumption you are betting on. It is kept on the record.
+
 ## 0.2.0 - 2026-12-18
 
 The first version under the name HumanAgentCollab.
