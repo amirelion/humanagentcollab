@@ -85,7 +85,7 @@ To erase one project's decisions, press **Clear this project's record** on the R
 - It works best in the Claude desktop app, on a Mac, where it was built and tested. Windows and VS Code have not been tried by hand yet.
 - In the terminal and on the phone or web, some or all questions appear in Claude's standard question box.
 - In a run where nobody can see questions, such as `claude -p` or a script, HAC steps aside and Claude states its options in plain text.
-- It only works with Claude Code, not with other AI agents.
+- The Claude Code mod runs in Claude Code; for **Google Antigravity** (and other MCP Apps hosts), see the standalone MCP App plugin in [antigravity/](antigravity/README.md).
 - It relies on parts of Claude Code that can change, so an update may break it for a while.
 
 ## Support

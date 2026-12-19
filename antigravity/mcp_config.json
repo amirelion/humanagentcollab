@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "hac": {
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/server/bundle.mjs",
+        "--data-dir",
+        "${PLUGIN_DATA}"
+      ]
+    }
+  }
+}
