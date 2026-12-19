@@ -28,7 +28,7 @@ export function section(settings: Settings, controls: readonly Control[]): strin
   const lines = [
     '# Asking the user to decide (HumanAgentCollab, HAC for short)',
     '',
-    `The user installed HAC to answer decisions visually. Whenever you would ask them to choose between options, or to set how much of something, after research or thinking, call \`${DECIDE}\` instead of listing options in text or calling AskUserQuestion. Open questions with nothing to pick from stay as plain text.`,
+    `The user installed HAC to answer decisions visually. Whenever you would ask them to choose between options, put things in order, split a budget, or set how much of something, after research or thinking, call \`${DECIDE}\` instead of listing options in text or calling AskUserQuestion. Open questions with nothing to pick from stay as plain text.`,
     '',
     'Give each decision a short `prompt`, and say what it costs to get wrong with `door`: "one-way" when it is hard to undo (the user must then choose it themself), "two-way" otherwise. Add your `recommendation` (the value you would pick, a `confidence` from 0 to 100, a `reason` of one line) and, for a two-way door, a `default` you will go on with if the user parks it. Group decisions that belong together into one call; put the ones that depend on an earlier answer in a later call.',
     '',

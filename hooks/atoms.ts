@@ -25,7 +25,7 @@ export const FIRST_VIEW: PanelView = { tab: 'decide', filter: 'all' }
 // Change a tag when the value's fields change: it declines what an earlier
 // version of the code stored, which outlives a reload.
 export const SETTINGS_SHAPE = { shape: 'settings-3' }
-export const PENDING_SHAPE = { shape: 'pending-1' }
+export const PENDING_SHAPE = { shape: 'pending-2' }
 export const PANEL_SHAPE = { shape: 'panel-1' }
 
 // Every question waits in a pane of its own: the engine holds the tool call

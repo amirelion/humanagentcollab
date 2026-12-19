@@ -1,5 +1,5 @@
 import type { Answer, Decision, Request } from '../types'
-import { shapeOf, snap } from './model'
+import { isAnswered, orderOf, partsOf, rebalance, shapeOf, snap } from './model'
 
 // Claude's built-in question tool, as far as the mod reads it.
 type Question = {
@@ -208,6 +208,78 @@ function cornersOf(d: Decision): { label: string; value: { x: number; y: number 
   ]
 }
 
+// A ranking as a question box can take it: the items' numbers in the question's
+// own list, first to last, such as `2, 1, 3`.
+const orderLabel = (d: Decision, order: string[]): string =>
+  order.map(id => (d.items ?? []).findIndex(i => i.id === id) + 1).join(', ')
+
+// The ready-made orders offered: Claude's pick, then the list as it stands, and
+// the list reversed only where there would be nothing to pick between.
+function ordersOf(d: Decision): string[][] {
+  const listed = orderOf(d, undefined)
+  const pick = d.recommendation?.value
+  const all = [...(pick === undefined ? [] : [orderOf(d, pick)]), listed]
+  const distinct = all.filter((o, i) => all.findIndex(x => x.join() === o.join()) === i)
+
+  return distinct.length > 1 ? distinct : [...distinct, [...listed].reverse()]
+}
+
+// An order as the person typed it: every item once, by number or by name.
+// Anything short of that is their own words, not a ranking made up for them.
+function readOrder(d: Decision, said: string): string[] | undefined {
+  const items = d.items ?? []
+  const text = said.trim()
+  const words = /[,;>→\n]/.test(text)
+    ? text.split(/[,;>→\n]+/)
+    : /^\d+$/.test(text) && items.length <= 9
+      ? text.split('')
+      : text.split(/\s+/)
+  const order = words
+    .map(w => w.trim().replace(/^#(?=\d)/, ''))
+    .filter(w => w !== '')
+    .map(w => (/^\d+$/.test(w) ? items[Number(w) - 1] : undefined)?.id ?? items.find(i => i.label.toLowerCase() === w.toLowerCase())?.id ?? '')
+
+  return isAnswered(d, order) ? order : undefined
+}
+
+// A split as a question box can take it: each item's part in the list's order.
+const splitLabel = (d: Decision, parts: Record<string, number>): string =>
+  (d.items ?? []).map(i => `${num(parts[i.id] ?? 0)}${d.unit ?? ''}`).join(' / ')
+
+// The ready-made splits offered, at most four: Claude's pick, equal shares, and
+// most of it to one of the first two. A total too small to share out that way
+// is offered whole to one of them.
+function splitsOf(d: Decision): { parts: Record<string, number>; says: string }[] {
+  const items = d.items ?? []
+  const pick = d.recommendation?.value
+  const leaning = (id: string, share: number): Record<string, number> =>
+    rebalance(d, Object.fromEntries(items.map(i => [i.id, i.id === id ? share : (1 - share) / (items.length - 1)])))
+  const all = [
+    ...(pick === undefined ? [] : [{ parts: partsOf(d, pick), says: 'Split as Claude would' }]),
+    { parts: rebalance(d), says: 'Split evenly' },
+    ...items.slice(0, 2).map(i => ({ parts: leaning(i.id, 0.6), says: `Most to ${i.label}` })),
+    ...items.slice(0, 2).map(i => ({ parts: leaning(i.id, 1), says: `All to ${i.label}` })),
+  ]
+  const distinct = all.filter((s, i) => all.findIndex(x => splitLabel(d, x.parts) === splitLabel(d, s.parts)) === i)
+  const shared = distinct.filter(s => !s.says.startsWith('All to '))
+
+  return (shared.length > 1 ? shared : distinct).slice(0, 4)
+}
+
+// A split as the person typed it, such as `50 / 30 / 20`: a number for each
+// item, adding up to the total. One that misses it is kept as their own words.
+function readSplit(d: Decision, said: string): Record<string, number> | undefined {
+  const items = d.items ?? []
+  const bare = (d.unit ?? '') === '' ? said : said.split(d.unit!).join(' ')
+  // Between slashes a comma can only be one in a number, as in 5,000.
+  const words = bare.includes('/') ? bare.replace(/(\d),(?=\d{3}\b)/g, '$1').split('/') : bare.split(/[,;\s]+/)
+  const numbers = words.map(w => w.trim()).filter(w => w !== '')
+  if (numbers.length !== items.length || !numbers.every(w => /^\d+(\.\d+)?$/.test(w))) return undefined
+  const parts = Object.fromEntries(items.map((item, i) => [item.id, Number(numbers[i])]))
+
+  return isAnswered(d, parts) ? parts : undefined
+}
+
 // One decision as a question box can ask it: its labels, a line under each
 // label for a box that shows one, and what to say beside the question because
 // the engine's own dialog shows labels alone. Undefined when it cannot.
@@ -273,6 +345,42 @@ function boxed(d: Decision): { options: string[]; descriptions: string[]; notes:
       multiSelect: false,
     }
   }
+  if (shape === 'order') {
+    const items = d.items ?? []
+    const orders = ordersOf(d)
+    const picked = pick === undefined ? undefined : orderLabel(d, orderOf(d, pick))
+    const listed = orderLabel(d, orderOf(d, undefined))
+
+    return {
+      options: orders.map(o => orderLabel(d, o)),
+      descriptions: orders.map(o => {
+        const label = orderLabel(d, o)
+
+        return `${label === picked ? mine : ''}${label === listed ? 'As listed: ' : ''}${o.map(id => items.find(i => i.id === id)!.label).join(' → ')}`
+      }),
+      notes: [
+        items.map((item, i) => `${i + 1}. ${item.label}`).join(' · '),
+        ...(picked === undefined ? [] : [`Claude's pick: ${picked}`]),
+        `pick an order, or type your own, such as ${orderLabel(d, [...orderOf(d, undefined)].reverse())}`,
+      ],
+      multiSelect: false,
+    }
+  }
+  if (shape === 'allocation') {
+    const splits = splitsOf(d)
+    const picked = pick === undefined ? undefined : splitLabel(d, partsOf(d, pick))
+
+    return {
+      options: splits.map(s => splitLabel(d, s.parts)),
+      descriptions: splits.map(s => (splitLabel(d, s.parts) === picked ? `${mine}${s.says}` : s.says)),
+      notes: [
+        `${(d.items ?? []).map(i => i.label).join(' / ')}, adding up to ${num(d.total ?? 100)}${d.unit ?? ''}`,
+        ...(picked === undefined ? [] : [`Claude's pick: ${picked}`]),
+        'pick a split, or type your own in the same order',
+      ],
+      multiSelect: false,
+    }
+  }
   const options = d.options ?? []
   const risky = options.filter(o => o.risky === true).map(o => `"${o.label}"`)
   const picked = options.find(o => o.id === pick)
@@ -294,7 +402,8 @@ function boxed(d: Decision): { options: string[]; descriptions: string[]; notes:
  * A request as questions for the engine's own dialog (`$.ui.ask`), one per
  * decision in the request's order, for when HAC has nowhere to draw:
  * cards as their labels, switches as a tick list, a scale as a few stops, a
- * 2x2 map as its four corners. Undefined unless the dialog can ask all of
+ * 2x2 map as its four corners, a ranking as a numbered list with an order to
+ * type, a split as a few ready-made ones. Undefined unless the dialog can ask all of
  * it: at most four decisions, each with two to four distinct labels (one to
  * four for switches).
  */
@@ -321,7 +430,8 @@ export function toAsk(request: Request): BoxQuestion[] | undefined {
 
 /**
  * The box's answers to `toAsk(request)` as the request's own: a label picked
- * is the value it stands for, a number typed for a scale is that number, and
+ * is the value it stands for, a number typed for a scale is that number, an
+ * order or a split typed whole is that order or split, and
  * anything else is what the person typed. A decision the box gave no answer
  * for is left out.
  */
@@ -359,6 +469,11 @@ export function fromBox(request: Request, result: unknown): Answer[] {
       const corner = cornersOf(d).find(c => c.label === said.trim())
 
       return corner === undefined ? typed : [{ id: d.id, value: corner.value, by: 'user' }]
+    }
+    if (shape === 'order' || shape === 'allocation') {
+      const value = shape === 'order' ? readOrder(d, said) : readSplit(d, said)
+
+      return value === undefined ? typed : [{ id: d.id, value, by: 'user' }]
     }
     const idOf = (label: string): string | undefined => (d.options ?? []).find(o => o.label === label.trim())?.id
     const one = idOf(said)

@@ -32,6 +32,8 @@ export type Decision = {
   min?: number
   max?: number
   step?: number
+  /** For allocate: what the parts must add up to. */
+  total?: number
   unit?: string
   minLabel?: string
   maxLabel?: string
@@ -48,11 +50,20 @@ export type Request = {
   agentId?: string
 }
 export type By = 'user' | 'claude' | 'parked' | 'typed' | 'dismissed'
-export type Answer = { id: string; value: Json; by: By; note?: string }
+export type Answer = {
+  id: string
+  value: Json
+  by: By
+  note?: string
+  /** What the person is betting on, for a choice that is hard to undo or risky. */
+  assumption?: string
+}
 export type Pending = {
   request: Request
   draft: { [id: string]: Json }
   notes: { [id: string]: string }
+  /** What the person is betting on, by decision. */
+  assumptions: { [id: string]: string }
   open: string[]
   other: { [id: string]: string }
   answers?: Answer[]
@@ -66,6 +77,8 @@ export type Entry = {
   value: Json
   by: By
   note?: string
+  /** What the person was betting on when they chose. */
+  assumption?: string
   via: 'hac' | 'standard-box'
   status: 'decided' | 'parked' | 'dismissed' | 'superseded' | 'removed'
   supersededBy?: string
@@ -145,6 +158,8 @@ export type PanelView = {
   untold?: string[]
   /** True once "Clear this project's record" was pressed: the next press says yes or no. */
   isClearing?: boolean
+  /** True while the Markdown log is shown on the Record tab, where it could not be copied. */
+  isExporting?: boolean
   /** The part of the person's own look being colored in Settings. */
   slot?: string
   /** True once Delete was pressed on a look: the next press deletes it. */

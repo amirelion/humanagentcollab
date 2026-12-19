@@ -14,7 +14,7 @@ import type {
 // What a kind of control asks the person for. A new control either reuses one
 // of these shapes or adds one here; everything below keys off the shape, so
 // the model never names a control.
-export type Shape = 'options' | 'items' | 'range' | 'point'
+export type Shape = 'options' | 'items' | 'range' | 'point' | 'order' | 'allocation'
 
 export const SHAPES: Readonly<Record<string, Shape>> = {
   cards: 'options',
@@ -22,6 +22,8 @@ export const SHAPES: Readonly<Record<string, Shape>> = {
   slider: 'range',
   dial: 'range',
   map2x2: 'point',
+  rank: 'order',
+  allocate: 'allocation',
 }
 
 export const PALETTE = ['#1D9E75', '#7F77DD', '#D85A30', '#378ADD', '#D4537E', '#BA7517']
@@ -103,6 +105,53 @@ function option(raw: unknown, index: number, taken: Set<string>): Option | strin
   return out
 }
 
+/** The items in the order a value gives them: ids it repeats or makes up are dropped, ones it leaves out go last. */
+export function orderOf(d: Decision, v: unknown): string[] {
+  const ids = (d.items ?? []).map(i => i.id)
+  const given = Array.isArray(v) ? v.filter((id): id is string => ids.includes(id as string)) : []
+
+  return [...new Set([...given, ...ids])]
+}
+
+/** What each item gets of the total, 0 for one the value leaves out. */
+export function partsOf(d: Decision, v: unknown): Record<string, number> {
+  const given = isObject(v) ? v : {}
+
+  return Object.fromEntries((d.items ?? []).map(i => [i.id, num(given[i.id]) ?? 0]))
+}
+
+/** What is left to give out: 0 when the parts add up to the total, below 0 when they go over it. */
+export function leftOf(d: Decision, v: unknown): number {
+  const sum = Object.values(partsOf(d, v)).reduce((a, b) => a + b, 0)
+
+  return tidy((d.total ?? 100) - sum)
+}
+
+/**
+ * The parts scaled to add up to the total exactly, in whole steps, keeping
+ * their proportions: an item at 0 stays at 0. With nothing given out yet,
+ * every item gets an equal share.
+ */
+export function rebalance(d: Decision, v?: unknown): Record<string, number> {
+  const items = d.items ?? []
+  const [total, step] = [d.total ?? 100, d.step ?? 5]
+  const given = Object.values(partsOf(d, v))
+  const sum = given.reduce((a, b) => a + b, 0)
+  const exact = given.map(n => ((sum > 0 ? n / sum : 1 / items.length) * total) / step)
+  const steps = exact.map(n => Math.floor(n + 1e-9))
+  // The steps lost to rounding down go to the items that lost the most by it.
+  const spare = Math.floor(total / step + 1e-9) - steps.reduce((a, b) => a + b, 0)
+  const byLoss = exact.map((n, i) => ({ i, lost: tidy(n - steps[i]!) })).sort((a, b) => b.lost - a.lost || a.i - b.i)
+  for (const { i } of byLoss.slice(0, Math.max(0, spare))) steps[i]!++
+  const parts = steps.map(n => tidy(n * step))
+  // A total that is no whole number of steps leaves a rest: the largest part takes it.
+  const rest = tidy(total - parts.reduce((a, b) => a + b, 0))
+  const largest = parts.indexOf(Math.max(...parts))
+  if (rest !== 0 && largest >= 0) parts[largest] = tidy(parts[largest]! + rest)
+
+  return Object.fromEntries(items.map((item, i) => [item.id, parts[i]!]))
+}
+
 // A value Claude named (a recommendation, a default) as the control stores
 // it, or undefined when it names nothing the decision has.
 function coerce(d: Decision, raw: unknown): Json | undefined {
@@ -146,8 +195,29 @@ function coerce(d: Decision, raw: unknown): Json | undefined {
 
       return x === undefined || y === undefined ? undefined : { x: snap(d, x), y: snap(d, y) }
     }
+    case 'order': {
+      if (!Array.isArray(raw)) return undefined
+      const named = raw.map(v => {
+        const wanted = text(v, 80)?.toLowerCase()
+
+        return (d.items?.find(i => i.id === v) ?? d.items?.find(i => i.label.toLowerCase() === wanted))?.id
+      })
+
+      return named.some(id => id !== undefined) ? orderOf(d, named) : undefined
+    }
+    case 'allocation': {
+      if (!isObject(raw)) return undefined
+      const out: Record<string, number> = {}
+      for (const item of d.items ?? []) out[item.id] = Math.max(0, num(raw[item.id] ?? raw[item.label]) ?? 0)
+
+      // Parts that miss the total are no answer, so "Decide for me" must never send them.
+      return isAnswered(d, out) ? out : undefined
+    }
   }
 }
+
+// A sum of fractions without its rounding noise.
+const tidy = (n: number): number => Number(n.toFixed(6))
 
 // The nearest value on the decision's steps, inside its ends.
 export function snap(d: Decision, n: number): number {
@@ -157,6 +227,27 @@ export function snap(d: Decision, n: number): number {
   const stepped = min + Math.round((clamp(n, min, max) - min) / step) * step
 
   return Number(clamp(stepped, min, max).toFixed(6))
+}
+
+function itemsOf(raw: unknown, kind: string, least: number): NonNullable<Decision['items']> | string {
+  if (!Array.isArray(raw) || raw.length === 0) return `.items is required for ${kind}`
+  if (raw.length < least) return `.items needs at least ${least} items for ${kind}`
+  if (raw.length > MAX_OPTIONS) return `.items has more than ${MAX_OPTIONS} items`
+  const ids = new Set<string>()
+  const out: NonNullable<Decision['items']> = []
+  for (const [i, item] of raw.entries()) {
+    const from = typeof item === 'string' ? { label: item } : item
+    const label = isObject(from) ? text(from.label, 80) : undefined
+    if (!isObject(from) || label === undefined) return `.items[${i}] needs a label`
+    const detail = text(from.detail, 500)
+    out.push({
+      id: freshId(from.id, 'i', i, ids),
+      label,
+      ...(detail === undefined ? {} : { detail }),
+    })
+  }
+
+  return out
 }
 
 function decision(raw: unknown, index: number, taken: Set<string>): Decision | string {
@@ -212,22 +303,24 @@ function decision(raw: unknown, index: number, taken: Set<string>): Decision | s
       break
     }
     case 'items': {
-      if (!hasItems) return '.items is required for switches'
-      const list = raw.items as unknown[]
-      if (list.length > MAX_OPTIONS) return `.items has more than ${MAX_OPTIONS} items`
-      const ids = new Set<string>()
-      d.items = []
-      for (const [i, item] of list.entries()) {
-        const from = typeof item === 'string' ? { label: item } : item
-        const label = isObject(from) ? text(from.label, 80) : undefined
-        if (!isObject(from) || label === undefined) return `.items[${i}] needs a label`
-        const itemDetail = text(from.detail, 500)
-        d.items.push({
-          id: freshId(from.id, 'i', i, ids),
-          label,
-          ...(itemDetail === undefined ? {} : { detail: itemDetail }),
-        })
-      }
+      const items = itemsOf(raw.items, kind, 1)
+      if (typeof items === 'string') return items
+      d.items = items
+      break
+    }
+    case 'order':
+    case 'allocation': {
+      const items = itemsOf(raw.items, kind, 2)
+      if (typeof items === 'string') return items
+      d.items = items
+      if (SHAPES[kind] === 'order') break
+      const total = num(raw.total)
+      const step = num(raw.step)
+      d.total = total !== undefined && total > 0 ? total : 100
+      // Steps of 5 suit 100; another total is cut into about twenty.
+      const usual = d.total < 1 ? d.total / 20 : Math.max(1, Math.round(d.total / 20))
+      d.step = step !== undefined && step > 0 && step <= d.total ? step : usual
+      d.unit = text(raw.unit, 16) ?? '%'
       break
     }
     case 'range':
@@ -313,6 +406,10 @@ export function initialValue(d: Decision): Json | undefined {
   // A choice that is hard to undo starts on nothing of Claude's: only the
   // person's own press sets it. Switches start all off, a list of no's.
   if (d.door === 'one-way') {
+    // A ranking starts in the order the items were listed, a split with nothing given out.
+    if (shapeOf(d) === 'order') return orderOf(d, undefined)
+    if (shapeOf(d) === 'allocation') return partsOf(d, undefined)
+
     return shapeOf(d) === 'items' ? Object.fromEntries((d.items ?? []).map(i => [i.id, false])) : undefined
   }
   switch (shapeOf(d)) {
@@ -332,6 +429,10 @@ export function initialValue(d: Decision): Json | undefined {
 
       return (d.default ?? d.recommendation?.value ?? { x: mid, y: mid }) as Json
     }
+    case 'order':
+      return orderOf(d, d.default ?? d.recommendation?.value)
+    case 'allocation':
+      return (d.default ?? d.recommendation?.value ?? rebalance(d)) as Json
   }
 }
 
@@ -348,10 +449,25 @@ export function isAnswered(d: Decision, v: Json | undefined): boolean {
       return num(v) !== undefined
     case 'point':
       return isObject(v) && num(v.x) !== undefined && num(v.y) !== undefined
+    case 'order':
+      // Every item once: nothing left out, repeated or made up.
+      return Array.isArray(v) && v.length === d.items?.length && JSON.stringify(orderOf(d, v)) === JSON.stringify(v)
+    case 'allocation':
+      return isObject(v) && Object.values(partsOf(d, v)).every(n => n >= 0) && leftOf(d, v) === 0
   }
 }
 
-/** A value in words, for Claude and for the record. */
+/** What to tell the person who presses Choose on a decision that has no answer yet. */
+export function missingText(d: Decision): string {
+  return shapeOf(d) === 'allocation'
+    ? `Make the parts add up to ${d.total ?? 100}${d.unit ?? ''} first`
+    : shapeOf(d) === 'order'
+      ? 'Put the items in order first'
+      : d.multi === true
+        ? 'Pick at least one first'
+        : 'Pick an option first'
+}
+
 /**
  * Text from the record as Claude reads it back: on one line and in quotes, so
  * a note or a typed answer reads as what someone wrote, never as an instruction.
@@ -362,6 +478,7 @@ export function quoted(text: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
+/** A value in words, for Claude and for the record. */
 export function valueText(d: Decision, v: Json | undefined): string {
   if (v === undefined || v === null) return 'nothing'
   switch (shapeOf(d)) {
@@ -390,6 +507,17 @@ export function valueText(d: Decision, v: Json | undefined): string {
 
       return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
+    case 'order': {
+      if (!Array.isArray(v)) return quoted(String(v))
+
+      return v.map((id, i) => `#${i + 1} ${d.items?.find(x => x.id === id)?.label ?? String(id)}`).join(' → ')
+    }
+    case 'allocation': {
+      if (!isObject(v)) return quoted(String(v))
+      const parts = partsOf(d, v)
+
+      return (d.items ?? []).map(i => `${i.label}: ${parts[i.id]}${d.unit ?? ''}`).join('; ')
+    }
   }
 }
 
@@ -407,7 +535,9 @@ function line(d: Decision, a: Answer): string {
             : `chose ${value} (user)`
   const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
 
-  return `${d.prompt}: ${said}.${note}`
+  const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${a.assumption.trim()}` : ''
+
+  return `${d.prompt}: ${said}.${note}${bet}`
 }
 
 /** One line per decision, for the model. */
@@ -465,6 +595,7 @@ export function addEntries(
       value: answer.value,
       by: answer.by,
       ...(answer.note !== undefined && answer.note.trim() !== '' ? { note: answer.note.trim() } : {}),
+      ...(answer.assumption !== undefined && answer.assumption.trim() !== '' ? { assumption: answer.assumption.trim() } : {}),
       via: request.via,
       status: statusOf(answer.by),
       history: [],
@@ -724,13 +855,14 @@ export function whoLine(e: Entry): string {
 export function entryLine(e: Entry): string {
   return (
     `${e.id} · ${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
-    (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '')
+    (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '') +
+    (e.assumption !== undefined && e.assumption !== '' ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
 }
 
-/** Whether every word of `query` is somewhere in the entry's title, question, answer or note. */
+/** Whether every word of `query` is somewhere in the entry's title, question, answer, note or assumption. */
 export function matchesQuery(e: Entry, query: string): boolean {
-  const hay = [e.title, e.decision.prompt, valueText(e.decision, e.value), e.note ?? '', e.id].join(' ').toLowerCase()
+  const hay = [e.title, e.decision.prompt, valueText(e.decision, e.value), e.note ?? '', e.assumption ?? '', e.id].join(' ').toLowerCase()
 
   return query
     .toLowerCase()
