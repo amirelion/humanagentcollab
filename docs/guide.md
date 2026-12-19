@@ -68,3 +68,17 @@ The phone app and the web show nothing a mod draws when they view a session that
 ## When nobody is watching
 
 In a run where nobody can see a question, such as `claude -p` or a script, HAC steps aside on its first question: Claude is told to state its options in plain text and stop, and HAC's tools are hidden for the rest of that run. If an app connects to the session later, HAC comes back.
+
+## Using HAC in Google Antigravity
+
+The Antigravity plugin under [`antigravity/`](../antigravity/README.md) runs HAC as an MCP App (SEP-1865) with the same visual language, one-way door guardrails, Looks, Settings and persistent Record.
+
+- **First-time tool approval:** The first time Antigravity calls `hac_hac/decide`, select **Yes, and always allow** so visual decision cards render automatically without prompting again.
+- **Three places to view HAC:** Inline in the conversation when a question is asked, in the side pane (**`+` → HAC**), or full-page from the left sidebar (**HAC**).
+- **Two additional controls:** Along with `cards`, `switches`, `slider`, `dial` and `map2x2`, Antigravity HAC adds:
+  - **rank**: drag rows (or press ↑ and ↓) to stack-rank priorities.
+  - **allocate**: split a budget or 100% across buckets with a live remaining/over-budget bar and a one-click **Rebalance** button.
+- **One-way door pre-mortem:** Hard-to-undo decisions include an optional assumption / revisit trigger field stored alongside the entry.
+- **Record extras:** Filter by project or status, click **Change** on any entry to reopen its original visual control (keeping revision history), and click **Export Markdown** to copy a formatted decision log.
+- **Looks & keyboard shortcuts:** The **Looks** tab includes a live preview card as you edit swatches. On single-card questions, keys `1` to `6` pick an option and `Enter` submits.
+- **How turns differ from Claude Code:** In Antigravity, calling `decide` renders the interactive panel and ends the turn. Clicking **Choose** saves the answer to `${PLUGIN_DATA}/hac-store.json` and sends your structured choice back into the conversation automatically to continue. Each inline panel stays pinned to its own conversation's request ID so multiple open threads stay isolated.
