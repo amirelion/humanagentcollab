@@ -17142,7 +17142,7 @@ function statePayload(data, mode, initialTab, request) {
     patterns: data.patterns
   };
 }
-var server = new Server({ name: "hac", version: "1.1.2" }, { capabilities: { tools: {}, resources: {} } });
+var server = new Server({ name: "hac", version: "1.1.3" }, { capabilities: { tools: {}, resources: {} } });
 server.setRequestHandler(ListResourcesRequestSchema, async () => ({
   resources: [
     {

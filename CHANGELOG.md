@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.3 - 2026-12-23
 
 - Changed: Claude's confidence in its pick is now low, medium or high, shown above the options. It used to be a percentage, which read like a measurement ([#14](https://github.com/amirelion/humanagentcollab/issues/14)).
 - Fixed: when Claude gave no confidence, HAC showed 50%. It now shows none.
-- Both also in HAC for Google Antigravity. Decisions already on record keep their number, read as below 50 low, below 80 medium, else high.
+- Both also in HAC for Google Antigravity, now 1.1.3. Decisions already on record keep their number, read as below 50 low, below 80 medium, else high.
 
 ## 0.3.2 - 2026-12-23
 
