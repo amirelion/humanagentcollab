@@ -10,6 +10,7 @@ The details behind the [README](../README.md).
 - When Claude asks several decisions together, **Something else** and **Add a note** sit under each one and belong to it alone. A typed answer waits with your other picks until **Confirm choices**; picking an option afterwards replaces it. Decide, Park and Dismiss cover only what you have not answered yet, and then read "the rest".
 - Those same questions (hard to undo, or with a risky pick or default) also ask **What assumption are we betting on? (optional)**. What you write goes to Claude with your answer and is kept on the record, so you can look at the choice again if it turns out wrong.
 - A slider, dial, map, ranking, split or set of switches can start on a value. If you press Choose without setting anything, the record says you **accepted it as shown**, not that you chose it. Claude is told the same, and it does not count toward your habits.
+- Claude's confidence in its pick (low, medium or high) and the effort, cost and risk meters are its own estimates. Nothing checks them against how a decision turns out. Where Claude gives no confidence, none is shown.
 - When Claude's own question box answers itself because you were away, the answer is kept as parked, so it reads as provisional.
 
 ## Controls

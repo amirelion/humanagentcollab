@@ -670,10 +670,10 @@ export const DECIDE_SCHEMA = {
           },
           recommendation: {
             type: 'object',
-            description: 'Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence 0–100, and one-line reason. A rank list naming something that is not an item, or allocate parts that miss the total, drops the pick.',
+            description: 'Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence, and one-line reason. A rank list naming something that is not an item, or allocate parts that miss the total, drops the pick.',
             properties: {
               value: {},
-              confidence: { type: 'number' },
+              confidence: { type: 'string', enum: ['low', 'medium', 'high'], description: 'How sure you are of this pick. Leave it out when you cannot tell.' },
               reason: { type: 'string' },
             },
           },

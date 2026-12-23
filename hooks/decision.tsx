@@ -7,7 +7,7 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { lookFor } from './looks'
-import { hintFor, isAnswered, leftOf, missingText, otherKey, shapeOf, untyped, usualSpot, valueText } from './model'
+import { hintFor, isAnswered, leftOf, missingText, otherKey, pickLine, shapeOf, untyped, usualSpot, valueText } from './model'
 
 const pendingAtom = atom({ plugin: 'hac', key: 'pending' } as const, NO_PENDING, PENDING_SHAPE)
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
@@ -235,7 +235,7 @@ export async function drawRequest(
     const isOpen = pending.open.includes(moreKey(d))
     const shown = isOpen && settings.text === 'minimal' ? { ...settings, text: 'standard' as const } : settings
     const pick = d.recommendation
-    // The card itself wears the badge and the percentage: only the reason is left to say.
+    // The card itself wears the badge: only the confidence and the reason are left to say.
     const hasBadge = d.kind === 'cards' && surface === 'desktop' && el.Svg !== undefined
     const usual = patterns === undefined || !settings.patterns ? undefined : usualSpot(patterns, d)
     const hint = patterns === undefined || !settings.patterns ? undefined : hintFor(patterns, d)
@@ -265,10 +265,7 @@ export async function drawRequest(
           pick !== undefined ? (
             <Text size="caption" wrap="wrap">
               <Text color={look.pick}>★</Text>
-              {(hasBadge && shown.text !== 'minimal' && pick.reason !== undefined
-                ? ` ${pick.reason}`
-                : ` Claude's pick: ${valueText(d, pick.value)} · ${pick.confidence}% sure`) +
-                (!hasBadge && shown.text !== 'minimal' && pick.reason !== undefined ? ` · ${pick.reason}` : '')}
+              {` ${pickLine(d, "Claude's", hasBadge && shown.text !== 'minimal' && pick.reason !== undefined ? undefined : valueText(d, pick.value), shown.text === 'minimal')}`}
             </Text>
           ) : undefined,
           hasMore(d, i) ? (

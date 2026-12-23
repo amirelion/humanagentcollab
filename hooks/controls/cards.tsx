@@ -44,7 +44,7 @@ function draw(ctx: DrawCtx): RenderElement {
     const isOpen = settings.text === 'full' || ctx.open.includes(key)
     const name =
       `${isSelected ? '● ' : ''}${o.label}` +
-      (isPick(o) ? ` · Claude's pick ${d.recommendation?.confidence}%` : '') +
+      (isPick(o) ? " · Claude's pick" : '') +
       (o.risky === true ? ' · ⚠ risky' : '') +
       (ctx.hint === o.id ? ' · your usual way' : '')
 
@@ -57,7 +57,7 @@ function draw(ctx: DrawCtx): RenderElement {
               accent: color,
               isSelected,
               isFaded: picked.size > 0 && !isSelected,
-              ...(isPick(o) ? { pick: d.recommendation?.confidence ?? 0 } : {}),
+              isPick: isPick(o),
               isRisky: o.risky === true,
               isUsual: ctx.hint === o.id,
             },

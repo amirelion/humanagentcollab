@@ -10,7 +10,7 @@ After calling `decide`, **stop your turn** (call no more tools) and add at most 
 - Give each decision a short `prompt` and always mark what it costs to get wrong with `door` (a call without it is refused; when in doubt, `"one-way"`):
   - `"one-way"` when it is hard to undo (HAC starts with nothing selected, removes "Decide for me" and "Park for later", and offers an optional pre-mortem assumption/revisit trigger field).
   - `"two-way"` when easy to change later.
-- Add your `recommendation` (`value` matching the control, `confidence` from `0` to `100`, and a one-line `reason`).
+- Add your `recommendation` (`value` matching the control, `confidence` of `"low"`, `"medium"` or `"high"`, left out when you cannot tell, and a one-line `reason`).
 - For a two-way door, include a `default` you will go on with if the user parks the decision.
 - Group related decisions into one `decide` call; put decisions that depend on an earlier answer in a later call.
 - Before asking about something that may already have been settled, call `decisions` to check the record and avoid asking twice. To reopen a recorded decision, pass its entry id (e.g. `e12`) as `replaces`.

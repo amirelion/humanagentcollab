@@ -7,6 +7,8 @@ export type Json =
   | { [k: string]: Json }
 export type Door = 'one-way' | 'two-way'
 export type Level = 1 | 2 | 3 | 4 | 5
+/** How sure Claude is of its pick: its own estimate. */
+export type Confidence = 'low' | 'medium' | 'high'
 export type Option = {
   id: string
   label: string
@@ -24,7 +26,8 @@ export type Decision = {
   detail?: string
   /** How hard it is to undo; left out only for a question from Claude's built-in box, which does not say. */
   door?: Door
-  recommendation?: { value: Json; confidence: number; reason?: string }
+  /** `confidence` is left out where Claude gave none, and is a number from 0 to 100 on records from 0.3.2 and before. */
+  recommendation?: { value: Json; confidence?: Confidence | number; reason?: string }
   default?: Json
   replaces?: string
   options?: Option[]

@@ -15971,9 +15971,10 @@ function decision(raw, index, taken, isBoxed) {
     const value = coerce(d, raw.recommendation.value);
     if (value !== undefined) {
       const reason = text(raw.recommendation.reason, 300);
+      const confidence = confidenceOf(raw.recommendation.confidence);
       d.recommendation = {
         value,
-        confidence: clamp(Math.round(num(raw.recommendation.confidence) ?? 50), 0, 100),
+        ...confidence === undefined ? {} : { confidence },
         ...reason === undefined ? {} : { reason }
       };
     }
@@ -16078,6 +16079,15 @@ function valueText(d, v, said = quoted, name = (label) => label) {
   }
 }
 var statusOf = (by) => by === "parked" ? "parked" : by === "dismissed" ? "dismissed" : "decided";
+function confidenceOf(raw) {
+  const word = text(raw, 20)?.toLowerCase();
+  const known = ["low", "medium", "high"].find((c) => c === word);
+  const n = num(raw);
+  if (known !== undefined || n === undefined)
+    return known;
+  const percent = n > 0 && n <= 1 ? n * 100 : n;
+  return percent < 50 ? "low" : percent < 80 ? "medium" : "high";
+}
 function lowest(d, meter) {
   const read = (d.options ?? []).flatMap((o) => {
     const value = o.meters?.[meter];
@@ -17002,10 +17012,10 @@ var DECIDE_SCHEMA = {
           },
           recommendation: {
             type: "object",
-            description: "Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence 0–100, and one-line reason. A rank list naming something that is not an item, or allocate parts that miss the total, drops the pick.",
+            description: "Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence, and one-line reason. A rank list naming something that is not an item, or allocate parts that miss the total, drops the pick.",
             properties: {
               value: {},
-              confidence: { type: "number" },
+              confidence: { type: "string", enum: ["low", "medium", "high"], description: "How sure you are of this pick. Leave it out when you cannot tell." },
               reason: { type: "string" }
             }
           },

@@ -4,7 +4,7 @@
 
 HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App plugin for **Google Antigravity**. When the agent needs a decision from you, it shows the question as cards, a slider, a dial, switches, a map, a ranking or a split of a budget. You answer with a click, and HAC keeps a record of who decided what.
 
-<img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option marked, and Claude's pick marked with how sure it is" width="556">
+<img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option and Claude's pick marked, and how sure Claude is of it" width="556">
 
 **See it in a two-minute demo:**
 
@@ -12,7 +12,7 @@ https://github.com/user-attachments/assets/d2be3441-eb04-493d-9e34-f72a6bc46034
 
 ## What it does
 
-- **Shows the options next to each other**, with the effort, cost and risk of each. Claude marks the one it would pick and says how sure it is.
+- **Shows the options next to each other**, with the effort, cost and risk of each. Claude marks the one it would pick and says how sure it is: low, medium or high. All of these are Claude's own estimates.
 - **Fits the answer to the question.** "How much" is a slider or a dial, yes or no is a switch, and a balance between two things is a point on a map. Priorities are a list you put in order, and a budget is split until it adds up.
 - **Asks differently when there is no way back.** When Claude marks a decision as hard to undo, nothing is selected in advance and there is no "Decide for me" or "Park for later" button. The same goes when the answer Claude would go with is an option it marked as risky.
 - **Keeps track of who decided**, you or Claude. You can reopen an old decision and change it.

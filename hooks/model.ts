@@ -1,6 +1,7 @@
 import type {
   Answer,
   By,
+  Confidence,
   Decision,
   Door,
   Entry,
@@ -373,9 +374,10 @@ function decision(raw: unknown, index: number, taken: Set<string>, isBoxed: bool
     const value = coerce(d, raw.recommendation.value)
     if (value !== undefined) {
       const reason = text(raw.recommendation.reason, 300)
+      const confidence = confidenceOf(raw.recommendation.confidence)
       d.recommendation = {
         value,
-        confidence: clamp(Math.round(num(raw.recommendation.confidence) ?? 50), 0, 100),
+        ...(confidence === undefined ? {} : { confidence }),
         ...(reason === undefined ? {} : { reason }),
       }
     }
@@ -706,6 +708,40 @@ export function accent(o: Option, index: number, palette: readonly string[] = PA
 
 export function meterColor(l: Level): string {
   return l <= 2 ? '#639922' : l === 3 ? '#BA7517' : '#E24B4A'
+}
+
+/**
+ * How sure Claude is, in one of three words, as nothing checks its estimate
+ * against what came of the decision. A number, on an older record or from a
+ * Claude that still sends one, is read as a percentage, or as a share up to 1.
+ * Undefined for anything else: no confidence is shown that Claude did not give.
+ */
+export function confidenceOf(raw: unknown): Confidence | undefined {
+  const word = text(raw, 20)?.toLowerCase()
+  const known = (['low', 'medium', 'high'] as const).find(c => c === word)
+  const n = num(raw)
+  if (known !== undefined || n === undefined) return known
+  const percent = n > 0 && n <= 1 ? n * 100 : n
+
+  return percent < 50 ? 'low' : percent < 80 ? 'medium' : 'high'
+}
+
+/** "high confidence", for a pick that came with one. */
+export function sureText(d: Decision): string | undefined {
+  const sure = confidenceOf(d.recommendation?.confidence)
+
+  return sure === undefined ? undefined : `${sure} confidence`
+}
+
+/** What stands by the star: Claude's pick with its confidence and reason, or only those two where the pick is marked already. */
+export function pickLine(d: Decision, whose: string, value: string | undefined, isShort = false): string {
+  const reason = isShort ? undefined : d.recommendation?.reason
+  const sure = sureText(d)
+  const isBare = value === undefined && (sure !== undefined || reason !== undefined)
+  const parts = [isBare ? undefined : `${whose} pick${value === undefined ? '' : `: ${value}`}`, sure, reason].filter(part => part !== undefined)
+  const line = parts.join(' · ')
+
+  return line.charAt(0).toUpperCase() + line.slice(1)
 }
 
 // The one option with the lowest reading on a meter, when the options differ.
