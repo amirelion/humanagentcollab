@@ -1,7 +1,7 @@
 import type { Entry, Patterns, Settings } from '../types'
 import type { Control } from './controls/types'
 import { DECIDE, DECISIONS, LOOK } from './atoms'
-import { claudeText, quoted } from './model'
+import { byText, claudeText, quoted } from './model'
 
 const TONES = [
   'plain and to the point: no jokes, no flourishes',
@@ -42,7 +42,7 @@ export function section(settings: Settings, controls: readonly Control[]): strin
     '',
     `When the user describes a look they want for HAC (colors, a mood, a brand), call \`${LOOK}\` to save it as a look of theirs; they fine-tune it under Looks in the HAC panel.`,
     '',
-    'The result says who decided each one: the user, you (they pressed "Decide for me"), parked (go on with the default and treat it as provisional), typed (their own words), or dismissed (do not ask again unless they raise it).',
+    'The result says who decided each one: the user ("accepted as shown" means they kept the value the control started on, so do not read a preference into it), you (they pressed "Decide for me"), parked (go on with the default and treat it as provisional), typed (their own words), or dismissed (do not ask again unless they raise it).',
     '',
     `When \`${DECIDE}\` answers "On the phone" or "Screen away", its controls could not be drawn where the user is: call AskUserQuestion at once with exactly the questions on its last line, and nothing else first. The answer is recorded for you.`,
     '',
@@ -72,7 +72,7 @@ export function notes(
       `${total} decision${total === 1 ? '' : 's'} on record for this project (\`${DECISIONS}\` reads them all). Do not ask again what is already decided; to reopen one, pass its id as \`replaces\`. Latest:`,
       ...recent.slice(0, 10).map(
         e =>
-          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : claudeText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${e.by}` : ''})`,
+          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : claudeText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${byText(e)}` : ''})`,
       ),
     )
   }

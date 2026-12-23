@@ -37,4 +37,4 @@ For each option provide:
 - Check `decisions` when you want to see the active `text` density (`minimal` / `standard` / `full`), `tone` (`1` plain → `5` full comedy — tone touches title and prompt lines only; labels, summaries, meters, door, and recommendation always stay plain and accurate), user habits, past dislike reasons, or to export a Markdown Decision Log (`format: "markdown"`).
 - When the user describes a color look they want for HAC, call `look` to save and apply it.
 - When the user wants to toggle HAC on/off or change tone/text density, call `settings`.
-- Respect each answer's provenance: `user` (they chose), `agent` (they pressed "Decide for me"), `parked` (proceed with default and treat as provisional), `typed` (their own words), or `dismissed` (do not re-ask unless they bring it up).
+- Respect each answer's provenance: `user` (they chose; "accepted as shown" means they kept the value the control started on, so do not read a preference into it), `agent` (they pressed "Decide for me"), `parked` (proceed with default and treat as provisional), `typed` (their own words), or `dismissed` (do not re-ask unless they bring it up).

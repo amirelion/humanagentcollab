@@ -199,6 +199,27 @@ test('a decision without a door, or with an unknown one, is refused and says wha
   assert.equal(fs.existsSync(storeFile(dir)), false)
 })
 
+test('a value accepted as shown is recorded and told as such, and teaches no habit', async () => {
+  const dir = freshDir()
+  const s = await start(dir)
+  const settle = async extra => {
+    const decision = { id: 'q', prompt: 'How much?', door: 'two-way', kind: 'slider', min: 0, max: 100, minLabel: 'little', maxLabel: 'a lot', default: 70 }
+    const shown = await s.call('decide', { title: 'T', decisions: [decision] })
+    return (await s.answer(shown.structuredContent.request.reqId, { value: 70, ...extra })).content[0].text
+  }
+  assert.match(await settle({ asShown: true }), /accepted 70 .* as it was shown, without setting it \(user\)/)
+  assert.deepEqual(load(dir).patterns.sliders, {})
+  assert.match((await s.call('decisions')).content[0].text, /\(user, accepted as shown\)/)
+
+  assert.match(await settle({}), /chose 70 .*\(user\)/)
+  assert.equal(load(dir).patterns.sliders['little|a lot'].n, 1)
+
+  await s.call('app_change_entry', { id: 'e1', value: 40, by: 'user' })
+  const changed = load(dir).entries.find(e => e.id === 'e1')
+  assert.equal(changed.asShown, undefined)
+  assert.equal(changed.history[0].asShown, true)
+})
+
 test('the skill header is valid YAML: a quoted description', () => {
   const header = fs.readFileSync(path.join(ROOT, 'skills', 'hac', 'SKILL.md'), 'utf8').split(/^---\r?$/m)[1]
   const description = /^description: (.*?)\r?$/m.exec(header)?.[1]

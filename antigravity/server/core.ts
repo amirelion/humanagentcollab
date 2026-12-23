@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { byText } from './guard'
 import { ICON_NAMES } from './icons'
 
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json }
@@ -69,6 +70,8 @@ export interface Answer {
   id: string
   value: Json
   by: By
+  /** The user accepted the value the control started on, without setting anything. */
+  asShown?: true
   note?: string
   assumption?: string
 }
@@ -77,6 +80,7 @@ export interface EntryHistory {
   at: number
   value: Json
   by: By
+  asShown?: true
 }
 
 export interface EntryFeedback {
@@ -93,6 +97,7 @@ export interface Entry {
   decision: Decision
   value: Json
   by: By
+  asShown?: true
   note?: string
   assumption?: string
   status: 'decided' | 'parked' | 'dismissed' | 'superseded' | 'removed'
@@ -614,7 +619,9 @@ export function summarize(request: Request, answers: Answer[]): string {
               ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
               : a.by === 'agent'
                 ? `pressed "Decide for me", so your pick stands: ${value} (agent)`
-                : `chose ${value} (user)`
+                : a.asShown === true
+                  ? `accepted ${value} as it was shown, without setting it (user)`
+                  : `chose ${value} (user)`
       const note = a.note && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
       const assumption = a.assumption && a.assumption.trim() !== '' ? ` Assumption/Revisit trigger: ${whole(a.assumption)}` : ''
       return [`- ${quoted(d.prompt)}: ${said}.${note}${assumption}`]
@@ -642,7 +649,7 @@ export function tally(p: Patterns, request: Request, answers: Answer[]): Pattern
   const out: Patterns = { ...p, sliders: { ...p.sliders } }
   for (const d of request.decisions) {
     const a = answers.find(x => x.id === d.id)
-    if (!a || (a.by !== 'user' && a.by !== 'agent')) continue
+    if (!a || a.asShown === true || (a.by !== 'user' && a.by !== 'agent')) continue
     if (shapeOf(d) === 'options' && d.multi !== true) {
       out.asked++
       if (d.recommendation !== undefined) {
@@ -745,11 +752,12 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
       decision: d,
       value: a.value,
       by: a.by,
+      ...(a.asShown === true ? { asShown: true as const } : {}),
       ...(a.note && a.note.trim() !== '' ? { note: a.note.trim() } : {}),
       ...(a.assumption && a.assumption.trim() !== '' ? { assumption: a.assumption.trim() } : {}),
       status: statusOf(a.by),
       history: [],
-      ...(a.by === 'user' || a.by === 'agent' ? { tallied: { value: a.value, by: a.by } } : {}),
+      ...(a.asShown !== true && (a.by === 'user' || a.by === 'agent') ? { tallied: { value: a.value, by: a.by } } : {}),
     }
     out = [
       made,
@@ -766,18 +774,18 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
 }
 
 export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
-  return list.map(e =>
-    e.id !== id
-      ? e
-      : {
-          ...e,
-          value,
-          by,
-          at: now,
-          status: 'decided' as const,
-          history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20),
-        },
-  )
+  return list.map(e => {
+    if (e.id !== id) return e
+    const { asShown, ...rest } = e
+    return {
+      ...rest,
+      value,
+      by,
+      at: now,
+      status: 'decided' as const,
+      history: [{ at: e.at, value: e.value, by: e.by, ...(asShown === true ? { asShown } : {}) }, ...e.history].slice(0, 20),
+    }
+  })
 }
 
 export function setRemovedIn(list: Entry[], id: string, isRemoved: boolean): { list: Entry[]; moved?: Entry } {
@@ -830,7 +838,7 @@ export function untally(p: Patterns, e: Entry): Patterns {
 export function entryLine(e: Entry): string {
   const proj = e.project && e.project !== 'default' ? `[${e.project}] ` : ''
   return (
-    `${e.id} · ${proj}${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${valueText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${proj}${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${valueText(e.decision, e.value)} (${byText(e)})` +
     (e.note ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
@@ -867,7 +875,7 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
   for (const e of live) {
     const d = new Date(e.at).toISOString().slice(0, 10)
     lines.push(
-      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value, asIs))} | ${e.by} | ${e.decision.door} | ${e.status} |`,
+      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value, asIs))} | ${byText(e)} | ${e.decision.door} | ${e.status} |`,
     )
   }
 
@@ -876,11 +884,11 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
     lines.push('', '## Notes, Assumptions & Revisions', '')
     for (const e of withNotes) {
       lines.push(`### ${e.id} — ${e.title}: ${e.decision.prompt}`)
-      lines.push(`- **Current choice:** ${valueText(e.decision, e.value, asIs)} (${e.by})`)
+      lines.push(`- **Current choice:** ${valueText(e.decision, e.value, asIs)} (${byText(e)})`)
       if (e.note) lines.push(`- **Note:** ${e.note}`)
       if (e.assumption) lines.push(`- **Assumption / Revisit trigger:** ${e.assumption}`)
       if (e.history.length > 0) {
-        const prev = e.history.map(h => `${valueText(e.decision, h.value, asIs)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
+        const prev = e.history.map(h => `${valueText(e.decision, h.value, asIs)} (${byText(h)}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
         lines.push(`- **Previous:** ${prev}`)
       }
       lines.push('')

@@ -566,6 +566,9 @@ export const claudeText = (d: Decision, v: Json | undefined): string => valueTex
 // What the person just wrote goes to Claude whole: only the record's lines are cut.
 const whole = (text: string): string => quoted(text, Infinity)
 
+/** Who settled an answer, in a word or two: `user`, or `user, accepted as shown` where nothing was set. */
+export const byText = (a: { by: By; asShown?: true }): string => (a.asShown === true ? `${a.by}, accepted as shown` : a.by)
+
 function line(d: Decision, a: Answer): string {
   const value = claudeText(d, a.value)
   const said =
@@ -577,7 +580,9 @@ function line(d: Decision, a: Answer): string {
           ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
           : a.by === 'claude'
             ? `the user pressed "Decide for me", so your pick stands: ${value} (claude)`
-            : `chose ${value} (user)`
+            : a.asShown === true
+              ? `accepted ${value} as it was shown, without setting it (user)`
+              : `chose ${value} (user)`
   const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
 
   const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${whole(a.assumption)}` : ''
@@ -639,12 +644,13 @@ export function addEntries(
       decision: d,
       value: answer.value,
       by: answer.by,
+      ...(answer.asShown === true ? { asShown: true as const } : {}),
       ...(answer.note !== undefined && answer.note.trim() !== '' ? { note: answer.note.trim() } : {}),
       ...(answer.assumption !== undefined && answer.assumption.trim() !== '' ? { assumption: answer.assumption.trim() } : {}),
       via: request.via,
       status: statusOf(answer.by),
       history: [],
-      ...(isCounted && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
+      ...(isCounted && answer.asShown !== true && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
     }
     // One already replaced keeps its replacement, unless that was removed and it is open again.
     const isReplaced = standing(out).some(e => e.id === d.replaces && e.status === 'superseded')
@@ -666,18 +672,19 @@ export function addEntries(
 
 /** The record with one entry's answer changed, the old one kept in its history. */
 export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
-  return list.map(e =>
-    e.id !== id
-      ? e
-      : {
-          ...e,
-          value,
-          by,
-          at: now,
-          status: 'decided' as const,
-          history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20),
-        },
-  )
+  return list.map(e => {
+    if (e.id !== id) return e
+    const { asShown, ...rest } = e
+
+    return {
+      ...rest,
+      value,
+      by,
+      at: now,
+      status: 'decided' as const,
+      history: [{ at: e.at, value: e.value, by: e.by, ...(asShown === true ? { asShown } : {}) }, ...e.history].slice(0, 20),
+    }
+  })
 }
 
 export function accent(o: Option, index: number, palette: readonly string[] = PALETTE): string {
@@ -709,12 +716,12 @@ const sliderKey = (d: Decision): string | undefined =>
     ? `${d.minLabel}|${d.maxLabel}`.toLowerCase()
     : undefined
 
-/** The counts with this request's own answers added: parked, typed and dismissed ones say nothing. */
+/** The counts with this request's own answers added: parked, typed and dismissed ones say nothing, nor do ones accepted as shown. */
 export function tally(p: Patterns, request: Request, answers: Answer[]): Patterns {
   const out: Patterns = { ...p, sliders: { ...p.sliders } }
   for (const d of request.decisions) {
     const a = answers.find(x => x.id === d.id)
-    if (a === undefined || (a.by !== 'user' && a.by !== 'claude')) continue
+    if (a === undefined || a.asShown === true || (a.by !== 'user' && a.by !== 'claude')) continue
 
     if (shapeOf(d) === 'options' && d.multi !== true) {
       out.asked++
@@ -798,7 +805,9 @@ export function shownLine(request: Request, answers: Answer[]): string {
             ? `Parked · going on with ${value}`
             : a.by === 'claude'
               ? `Claude decided: ${value}`
-              : `Chose ${value}`,
+              : a.asShown === true
+                ? `Accepted ${value} as shown`
+                : `Chose ${value}`,
     ]
   })
   const unique = [...new Set(parts)]
@@ -938,13 +947,15 @@ export function whoLine(e: Entry): string {
       ? `Claude decided ${value}`
       : e.by === 'typed'
         ? `You typed ${value}`
-        : `You chose ${value}`
+        : e.asShown === true
+          ? `You accepted ${value} as shown`
+          : `You chose ${value}`
 }
 
 /** One entry as a line of text for Claude, led by its id. */
 export function entryLine(e: Entry): string {
   return (
-    `${e.id} · ${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${claudeText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${claudeText(e.decision, e.value)} (${byText(e)})` +
     (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption !== undefined && e.assumption !== '' ? ` · assumption: ${quoted(e.assumption)}` : '')
   )

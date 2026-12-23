@@ -254,7 +254,14 @@ export async function drawRequest(
     await settle(
       $,
       reqId,
-      withNote(all.map(d => ({ id: d.id, value: fresh.draft[d.id] as Json, by: 'user' as const }))),
+      withNote(
+        all.map(d => ({
+          id: d.id,
+          value: fresh.draft[d.id] as Json,
+          by: 'user' as const,
+          ...(fresh.touched.includes(d.id) ? {} : { asShown: true as const }),
+        })),
+      ),
     )
   }
 

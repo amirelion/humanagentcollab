@@ -55,6 +55,11 @@ export type Answer = {
   id: string
   value: Json
   by: By
+  /**
+   * The person pressed Choose without setting anything: they accepted the value
+   * the control started on. Left out where they set it themself.
+   */
+  asShown?: true
   note?: string
   /** What the person is betting on, for a choice that is hard to undo or risky. */
   assumption?: string
@@ -79,6 +84,8 @@ export type Entry = {
   decision: Decision
   value: Json
   by: By
+  /** As on the answer: accepted as shown, not set by the person. Older entries never have it. */
+  asShown?: true
   note?: string
   /** What the person was betting on when they chose. */
   assumption?: string
@@ -89,7 +96,7 @@ export type Entry = {
   wasStatus?: 'decided' | 'parked' | 'dismissed' | 'superseded'
   /** What the answer taught the person's habits when it was given, to take back out exactly. */
   tallied?: { value: Json; by: By }
-  history: { at: number; value: Json; by: By }[]
+  history: { at: number; value: Json; by: By; asShown?: true }[]
   vote?: { up: boolean; reasons: string[] }
 }
 /** One like or dislike of how a question was asked, with what was shown and the settings at the time. */

@@ -1,5 +1,5 @@
 import type { Entry } from '../types'
-import { day, live, valueText } from './model'
+import { byText, day, live, valueText } from './model'
 
 // What Markdown or HTML may act on; an _ only where it is not inside a word.
 const MARKS = /[\\`*<[\]~|]|&(?=#?\w+;)|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu
@@ -41,7 +41,7 @@ export function exportMarkdown(entries: Entry[], scope: string, now: number): st
     '| ID | Date | Decision | Choice | By | Door | Status |',
     '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     ...list.map(
-      e => `| ${[e.id, day(e.at), plain(e.decision.prompt), choice(e), e.by, e.decision.door ?? 'not stated', replaced(e) ?? e.status].join(' | ')} |`,
+      e => `| ${[e.id, day(e.at), plain(e.decision.prompt), choice(e), byText(e), e.decision.door ?? 'not stated', replaced(e) ?? e.status].join(' | ')} |`,
     ),
   ]
 
@@ -52,11 +52,11 @@ export function exportMarkdown(entries: Entry[], scope: string, now: number): st
     const by = replaced(e)
     const name = by !== undefined ? `Choice, ${by}` : e.status === 'parked' ? 'Provisional choice' : 'Current choice'
     lines.push('', `### ${e.id}: ${plain(title === decision.prompt ? title : `${title} · ${decision.prompt}`)}`, '')
-    lines.push(`- **${name}:** ${choice(e)} (${e.by}, ${day(e.at)})`)
+    lines.push(`- **${name}:** ${choice(e)} (${byText(e)}, ${day(e.at)})`)
     if ((e.note ?? '') !== '') lines.push(`- **Note:** ${plain(e.note!)}`)
     if ((e.assumption ?? '') !== '') lines.push(`- **Assumption:** ${plain(e.assumption!)}`)
     // Newest first, as the record keeps them.
-    for (const was of e.history) lines.push(`- **Before:** ${choice(e, was)} (${was.by}, ${day(was.at)})`)
+    for (const was of e.history) lines.push(`- **Before:** ${choice(e, was)} (${byText(was)}, ${day(was.at)})`)
   }
 
   return `${lines.join('\n')}\n`
