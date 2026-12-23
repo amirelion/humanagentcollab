@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 - 2026-12-23
 
-- HAC for Google Antigravity now reads questions with the same code as the Claude Code mod ([#16](https://github.com/amirelion/humanagentcollab/issues/16)). Fixed there:
+- HAC for Google Antigravity is 1.1.2. It now reads questions with the same code as the Claude Code mod ([#16](https://github.com/amirelion/humanagentcollab/issues/16)). Fixed there:
   - a split whose parts miss the total could be recorded with **Decide for me**, and a ranking that named something else was shown as the agent's pick;
   - a small or uneven total, such as 30 hours between 4 things, could not be split evenly;
   - an answer whose replacement was removed still read as replaced.
+- The Claude Code mod works as in 0.3.1.
 
 ## 0.3.1 - 2026-12-23
 
