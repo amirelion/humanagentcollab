@@ -3,6 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps/app-with-deps'
+import { initialValue, isAnswered, leftOf, missingText, partsOf, rebalance, shapeOf, shownValue, snap } from '../../../hooks/model'
 import { byText, isGuarded } from '../../server/guard'
 import { ICONS, iconFor } from '../../server/icons'
 import type {
@@ -111,42 +112,6 @@ function activeLook(): Look {
   return state.settings.themes[name] ?? state.builtInLooks.colorful
 }
 
-function shapeOf(d: Decision): 'options' | 'items' | 'range' | 'point' | 'order' | 'allocation' {
-  if (d.kind === 'switches') return 'items'
-  if (d.kind === 'slider' || d.kind === 'dial') return 'range'
-  if (d.kind === 'map2x2') return 'point'
-  if (d.kind === 'rank') return 'order'
-  if (d.kind === 'allocate') return 'allocation'
-  return 'options'
-}
-
-function snap(d: Decision, n: number): number {
-  const min = d.min ?? 0
-  const max = d.max ?? 100
-  const step = d.step ?? 1
-  const clamped = Math.min(max, Math.max(min, n))
-  const stepped = min + Math.round((clamped - min) / step) * step
-  return Number(Math.min(max, Math.max(min, stepped)).toFixed(4))
-}
-
-function defaultAllocation(d: Decision): Record<string, number> {
-  const items = d.items ?? []
-  const total = d.total ?? 100
-  const step = d.step ?? 5
-  const out: Record<string, number> = {}
-  if (items.length === 0) return out
-  const rawEach = Math.floor(total / items.length / step) * step
-  let sum = 0
-  items.forEach((item, idx) => {
-    if (idx === items.length - 1) out[item.id] = Math.max(0, total - sum)
-    else {
-      out[item.id] = rawEach
-      sum += rawEach
-    }
-  })
-  return out
-}
-
 function setByUser(did: string): void {
   draftBy[did] = 'user'
   moved.add(did)
@@ -175,36 +140,8 @@ function initDraftForRequest(req: Request | null): void {
   }
   submittedReqId = null
   for (const d of req.decisions) {
-    const guarded = isGuarded(d)
-    const sh = shapeOf(d)
-    if (guarded) {
-      if (sh === 'items') {
-        draftValues[d.id] = Object.fromEntries((d.items ?? []).map(i => [i.id, false]))
-      } else if (sh === 'order') {
-        draftValues[d.id] = (d.items ?? []).map(i => i.id)
-      } else if (sh === 'allocation') {
-        draftValues[d.id] = Object.fromEntries((d.items ?? []).map(i => [i.id, 0]))
-      } else {
-        draftValues[d.id] = undefined
-      }
-    } else if (sh === 'options') {
-      draftValues[d.id] = d.multi ? ((d.default ?? []) as Json) : undefined
-    } else if (sh === 'items') {
-      const base = {
-        ...((d.recommendation?.value as Record<string, boolean>) ?? {}),
-        ...((d.default as Record<string, boolean>) ?? {}),
-      }
-      draftValues[d.id] = Object.fromEntries((d.items ?? []).map(i => [i.id, base[i.id] === true]))
-    } else if (sh === 'order') {
-      draftValues[d.id] = (d.default ?? d.recommendation?.value ?? (d.items ?? []).map(i => i.id)) as Json
-    } else if (sh === 'allocation') {
-      draftValues[d.id] = (d.default ?? d.recommendation?.value ?? defaultAllocation(d)) as Json
-    } else if (sh === 'range') {
-      draftValues[d.id] = (d.default ?? d.recommendation?.value ?? snap(d, ((d.min ?? 0) + (d.max ?? 100)) / 2)) as Json
-    } else if (sh === 'point') {
-      const mid = snap(d, ((d.min ?? 0) + (d.max ?? 100)) / 2)
-      draftValues[d.id] = (d.default ?? d.recommendation?.value ?? { x: mid, y: mid }) as Json
-    }
+    // A guarded question starts on nothing of the agent's, as a one-way door does.
+    draftValues[d.id] = initialValue(isGuarded(d) ? { ...d, door: 'one-way' } : d)
     draftBy[d.id] = 'user'
   }
 }
@@ -213,23 +150,7 @@ function isDecisionReady(d: Decision): boolean {
   const by = draftBy[d.id]
   if (by === 'dismissed' || by === 'parked' || by === 'agent') return true
   if (by === 'typed') return (typedTexts[d.id] ?? '').trim().length > 0
-  const v = draftValues[d.id]
-  const sh = shapeOf(d)
-  if (sh === 'options') {
-    if (d.multi) return Array.isArray(v) && v.length > 0
-    return typeof v === 'string' && v.length > 0
-  }
-  if (sh === 'items') return v !== null && typeof v === 'object'
-  if (sh === 'order') return Array.isArray(v) && v.length > 0
-  if (sh === 'allocation') {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return false
-    const total = d.total ?? 100
-    const sum = Object.values(v as Record<string, number>).reduce((a, b) => a + Number(b || 0), 0)
-    return Math.abs(sum - total) < 0.001
-  }
-  if (sh === 'range') return typeof v === 'number'
-  if (sh === 'point') return v !== null && typeof v === 'object' && typeof (v as Record<string, unknown>).x === 'number'
-  return false
+  return isAnswered(d, draftValues[d.id])
 }
 
 function esc(s: string): string {
@@ -408,15 +329,25 @@ function renderRankControl(d: Decision, look: Look, readonly: boolean): string {
   return `<div class="hac-rank-list">${rows}</div>`
 }
 
+/** What an allocation still misses, in words. */
+function allocStatus(d: Decision, v: Json | undefined): { text: string; balanced: boolean } {
+  const total = d.total ?? 100
+  const unit = d.unit ?? '%'
+  const left = leftOf(d, v)
+  const given = `${Number((total - left).toFixed(6))}${unit} / ${total}${unit}`
+  return {
+    balanced: left === 0,
+    text: left === 0 ? `Balanced: ${given}` : `${Math.abs(left)}${unit} ${left > 0 ? 'remaining' : 'over budget'} (${given})`,
+  }
+}
+
 function renderAllocateControl(d: Decision, look: Look, readonly: boolean): string {
   const items = d.items ?? []
   const total = d.total ?? 100
   const step = d.step ?? 5
   const unit = d.unit ?? '%'
-  const rec = (draftValues[d.id] as Record<string, number>) ?? defaultAllocation(d)
-  const sum = items.reduce((acc, i) => acc + Number(rec[i.id] ?? 0), 0)
-  const diff = Number((total - sum).toFixed(2))
-  const balanced = Math.abs(diff) < 0.001
+  const rec = partsOf(d, draftValues[d.id])
+  const { text: statusText, balanced } = allocStatus(d, rec)
 
   const rows = items
     .map((item, idx) => {
@@ -441,12 +372,6 @@ function renderAllocateControl(d: Decision, look: Look, readonly: boolean): stri
       `
     })
     .join('')
-
-  const statusText = balanced
-    ? `Balanced: ${sum}${unit} / ${total}${unit}`
-    : diff > 0
-      ? `${diff}${unit} remaining (${sum} / ${total}${unit})`
-      : `${Math.abs(diff)}${unit} over budget (${sum} / ${total}${unit})`
 
   return `
     <div class="hac-alloc-wrap">
@@ -1122,7 +1047,7 @@ function wireInteractiveInputs(): void {
       if (!d) return
       const total = d.total ?? 100
       const unit = d.unit ?? '%'
-      const cur = { ...((draftValues[did] as Record<string, number>) ?? defaultAllocation(d)) }
+      const cur = partsOf(d, draftValues[did])
       const val = Number(el.value)
       cur[iid] = val
       draftValues[did] = cur
@@ -1133,20 +1058,12 @@ function wireInteractiveInputs(): void {
       const fillEl = document.querySelector<HTMLElement>(`[data-alloc-fill="${did}:${iid}"]`)
       if (fillEl) fillEl.style.width = `${Math.max(0, Math.min(100, (val / total) * 100))}%`
 
-      const sum = (d.items ?? []).reduce((a, i) => a + Number(cur[i.id] ?? 0), 0)
-      const diff = Number((total - sum).toFixed(2))
-      const balanced = Math.abs(diff) < 0.001
+      const { text: statusText, balanced } = allocStatus(d, cur)
       const sumEl = document.querySelector<HTMLElement>(`[data-alloc-summary="${did}"]`)
       if (sumEl) {
         sumEl.className = `hac-alloc-summary ${balanced ? 'ok' : 'warn'}`
         const textSpan = sumEl.querySelector('span')
-        if (textSpan) {
-          textSpan.textContent = balanced
-            ? `Balanced: ${sum}${unit} / ${total}${unit}`
-            : diff > 0
-              ? `${diff}${unit} remaining (${sum} / ${total}${unit})`
-              : `${Math.abs(diff)}${unit} over budget (${sum} / ${total}${unit})`
-        }
+        if (textSpan) textSpan.textContent = statusText
       }
       syncSubmitButton()
     })
@@ -1539,27 +1456,7 @@ document.addEventListener('click', async ev => {
     const did = target.dataset.did!
     const d = findDecisionById(did)
     if (!d || isDidReadonly(did)) return
-    const items = d.items ?? []
-    const total = d.total ?? 100
-    const step = d.step ?? 5
-    const cur = { ...((draftValues[did] as Record<string, number>) ?? defaultAllocation(d)) }
-    const sum = items.reduce((a, i) => a + Number(cur[i.id] ?? 0), 0)
-    if (sum <= 0) {
-      draftValues[did] = defaultAllocation(d)
-    } else {
-      const scaled: Record<string, number> = {}
-      let acc = 0
-      items.forEach((item, idx) => {
-        if (idx === items.length - 1) {
-          scaled[item.id] = Math.max(0, Number((total - acc).toFixed(2)))
-        } else {
-          const v = Math.max(0, Math.round(((cur[item.id] ?? 0) / sum) * total / step) * step)
-          scaled[item.id] = Math.min(total - acc, v)
-          acc += scaled[item.id]!
-        }
-      })
-      draftValues[did] = scaled
-    }
+    draftValues[did] = rebalance(d, draftValues[did])
     setByUser(did)
     render()
     return
@@ -1686,7 +1583,7 @@ document.addEventListener('click', async ev => {
     const entry = state.entries.find(e => e.id === eid)
     if (!entry) return
     editingEntryId = eid
-    draftValues[editDidFor(eid)] = entry.value === undefined ? undefined : JSON.parse(JSON.stringify(entry.value))
+    draftValues[editDidFor(eid)] = JSON.parse(JSON.stringify(shownValue(entry.decision, entry.value ?? null)))
     render()
     return
   }
@@ -1699,6 +1596,11 @@ document.addEventListener('click', async ev => {
   if (action === 'save-edit') {
     const eid = target.dataset.eid!
     const newVal = draftValues[editDidFor(eid)]
+    const edited = state.entries.find(e => e.id === eid)
+    if (edited && !isAnswered(edited.decision, newVal)) {
+      showToast(missingText(edited.decision))
+      return
+    }
     const res = await callServer('app_change_entry', { id: eid, value: newVal ?? null, by: 'user' })
     delete draftValues[editDidFor(eid)]
     editingEntryId = null

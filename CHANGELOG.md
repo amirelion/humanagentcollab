@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- HAC for Google Antigravity now reads questions with the same code as the Claude Code mod ([#16](https://github.com/amirelion/humanagentcollab/issues/16)). Fixed there:
+  - a split whose parts miss the total could be recorded with **Decide for me**, and a ranking that named something else was shown as the agent's pick;
+  - a small or uneven total, such as 30 hours between 4 things, could not be split evenly;
+  - an answer whose replacement was removed still read as replaced.
+
 ## 0.3.1 - 2026-12-23
 
 - Fixed: with several decisions in one question, **Something else** wrote the same text to all of them and replaced the picks already made. It now answers one decision, as does **Add a note**, and Decide, Park and Dismiss leave what you answered alone ([#9](https://github.com/amirelion/humanagentcollab/issues/9)).

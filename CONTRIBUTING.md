@@ -43,6 +43,8 @@ Add a test for each behavior you change. A mod runs with the user's own permissi
 2. List it in `hooks/controls/index.ts`.
 3. Give its `kind` a data shape in `SHAPES` in `hooks/model.ts`.
 
+If you change `hooks/model.ts`, rebuild the Antigravity plugin too, which uses the same code: see [its README](antigravity/README.md#rebuild-from-source-for-contributors). A question both versions must read the same way belongs in `tests/cases.ts`, which tests both.
+
 ## Releases
 
 Raise `version` in `.claude-plugin/plugin.json` and add a line to `CHANGELOG.md`. Without a new version number, people keep the copy they have. Then tag the release with `claude plugin tag .` and push the tag.
