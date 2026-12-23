@@ -6,9 +6,9 @@ HumanAgentCollab works as a mod for **Claude Code** and as a standalone MCP App 
 
 <img src="docs/images/hac-cards.png" alt="Four option cards with effort, cost and risk meters, the risky option marked, and Claude's pick marked with how sure it is" width="556">
 
-**See it in a one-minute demo:**
+**See it in a two-minute demo:**
 
-https://github.com/user-attachments/assets/440e07f1-8342-4d4d-88c3-4a44d42d6307
+https://github.com/user-attachments/assets/d2be3441-eb04-493d-9e34-f72a6bc46034
 
 ## What it does
 
