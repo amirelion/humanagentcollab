@@ -63,7 +63,7 @@ test('slider "+" from 40 with step 10 gives 50, the line jumps there, and it sto
   await ui.post({ reqId: 'tu1', id: 'd1', value: 70 }, { in: 'drag-d1' })
   await ui.press({ key: 'choose' })
 
-  expect((await call).result).toContain('70% (from 0 short to 100 long)')
+  expect((await call).result).toContain('70% (from 0 "short" to 100 "long")')
   expect(record(w)[0]).toMatchObject({ value: 70 })
   await ui.unmount()
 })
@@ -130,7 +130,7 @@ for (const surface of ['mobile'] as const) {
     await ui.press({ key: 'd1/cell-4-1' })
     expect(await ui.find({ text: /Speed 90 · Polish 30/ })).toBeDefined()
     await ui.press({ key: 'choose' })
-    expect((await call).result).toContain('Speed 90, Polish 30')
+    expect((await call).result).toContain('"Speed" 90, "Polish" 30')
     expect(record(w)[0]).toMatchObject({ value: { x: 90, y: 30 } })
     await ui.unmount()
   })

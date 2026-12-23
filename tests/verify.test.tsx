@@ -167,20 +167,20 @@ test('a message from the phone while a question waits in the panel hands the que
   expect(record(w)).toEqual([])
 })
 
-test('a note on a taken-over call with two questions goes back under both', async ($, on) => {
+test('a note on a taken-over call with two questions goes back under the one it was written for', async ($, on) => {
   const w = world(on)
   await $.session.start(START)
   const q2 = { question: 'Which host?', header: 'Host', multiSelect: false, options: [{ label: 'X', description: 'x' }, { label: 'Y', description: 'y' }] }
   const { call } = await askBox($, w, [{ question: 'Which?', header: 'Pick one', multiSelect: false, options: [{ label: 'A', description: 'a' }, { label: 'B', description: 'b' }] }, q2])
   const ui = await $.ui.mount(questionPane('ask1'))
-  await ui.press({ key: 'note' })
-  await ui.input({ key: 'note-text', text: 'only until March' })
+  await ui.press({ key: 'note-d2' })
+  await ui.input({ key: 'note-text-d2', text: 'only until March' })
   await ui.press({ key: 'd1/o1' })
   await ui.press({ key: 'd2/o1' })
   await ui.press({ key: 'choose' })
   const got = (await call) as { result?: { annotations?: object } }
 
-  expect(got.result?.annotations).toEqual({ 'Which?': { notes: 'only until March' }, 'Which host?': { notes: 'only until March' } })
+  expect(got.result?.annotations).toEqual({ 'Which host?': { notes: 'only until March' } })
   await ui.unmount()
 })
 
