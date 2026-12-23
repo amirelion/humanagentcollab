@@ -7,7 +7,7 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { lookFor } from './looks'
-import { hintFor, isAnswered, leftOf, missingText, otherKey, shapeOf, untyped, usualSpot, valueText } from './model'
+import { hintFor, isAnswered, leftOf, missingText, otherKey, pickLine, shapeOf, untyped, usualSpot, valueText } from './model'
 
 const pendingAtom = atom({ plugin: 'hac', key: 'pending' } as const, NO_PENDING, PENDING_SHAPE)
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
