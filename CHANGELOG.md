@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Renaming or moving a project folder no longer leaves its decisions out of reach. The Record tab now lists **Other folders' records**: move one into the current project, or clear it, also when its folder is gone ([#15](https://github.com/amirelion/humanagentcollab/issues/15)).
+- Each record now keeps its folder's full path, so two folders with the same name can be told apart.
+
 ## 0.3.3 - 2026-12-23
 
 - Changed: Claude's confidence in its pick is now low, medium or high, shown above the options. It used to be a percentage, which read like a measurement ([#14](https://github.com/amirelion/humanagentcollab/issues/14)).

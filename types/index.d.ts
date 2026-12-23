@@ -173,6 +173,10 @@ export type PanelView = {
   untold?: string[]
   /** True once "Clear this project's record" was pressed: the next press says yes or no. */
   isClearing?: boolean
+  /** How many of the other folders' records the Record tab lists, once opened. */
+  others?: number
+  /** The other record whose Move here or Clear was pressed: the next press says yes or no. */
+  other?: { key: string; doing: 'move' | 'clear' }
   /** True while the Markdown log is shown on the Record tab, where it could not be copied. */
   isExporting?: boolean
   /** The part of the person's own look being colored in Settings. */

@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Entry, Level, Patterns, Settings } from '../types'
 import { DEFAULTS, SETTINGS_SHAPE } from './atoms'
 import { DEFAULT_LOOK, cleanThemes, isBuiltIn, themeOf } from './looks'
-import { NO_PATTERNS, untally } from './model'
+import { NO_PATTERNS, mergeRecords, untally } from './model'
 
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
 const NOTHING: Partial<Settings> = {}
@@ -148,8 +148,6 @@ export async function projectName($: EngineInterface): Promise<string> {
   return isNoFolder(folder) ? 'sessions without a folder' : folderName(folder)
 }
 
-const numberOf = (id: string): number => Number(/^e(\d+)$/.exec(id)?.[1] ?? 0)
-
 /**
  * A no-folder session's record from before they shared one, brought into the
  * shared record once: as it is while that is empty, else under new ids above
@@ -161,36 +159,42 @@ export async function adoptOwnRecord($: EngineInterface): Promise<void> {
   const root = await $.session.root()
   if (!isNoFolder(root)) return
   const oldKey = folderKey(root)
-  const adopted = await $.store.get('adopted')
-  const done = Array.isArray(adopted) ? adopted.filter((k): k is string => typeof k === 'string') : []
+  const done = await adoptedKeys($)
   if (done.includes(oldKey)) return
   const old = await loadRecord($, oldKey)
   if (old.length === 0) return
-  const ids = new Map<string, string>()
+  // What an earlier version already copied over (same session, time and question) stays as it is.
+  await bringOver($, oldKey, NO_FOLDER, old, (a, b) => a.sessionId === b.sessionId && a.at === b.at && a.decision.prompt === b.decision.prompt)
+  await $.store.set('adopted', [...done, oldKey].slice(-200))
+  await update($, recordRevAtom, n => n + 1)
+}
+
+/** Adds one record's entries to another's, and points their likes and dislikes at where they now are. */
+async function bringOver(
+  $: EngineInterface,
+  from: string,
+  to: string,
+  entries: Entry[],
+  isSame?: (a: Entry, b: Entry) => boolean,
+): Promise<void> {
+  let ids = new Map<string, string>()
   await change(
     $,
-    NO_FOLDER,
+    to,
     raw => (Array.isArray(raw) ? raw.filter(isEntry) : []),
     list => {
-      ids.clear()
-      if (list.length === 0) return old
-      // What an earlier version already copied over (same session, time and question) stays as it is.
-      const same = (a: Entry, b: Entry): boolean => a.sessionId === b.sessionId && a.at === b.at && a.decision.prompt === b.decision.prompt
-      const fresh = old.filter(e => !list.some(x => same(x, e)))
-      let top = Math.max(0, ...list.map(e => numberOf(e.id)))
-      for (const e of [...fresh].sort((a, b) => numberOf(a.id) - numberOf(b.id))) ids.set(e.id, `e${++top}`)
+      const merged = mergeRecords(list, entries, isSame)
+      ids = merged.ids
 
-      return [...fresh.map(e => ({ ...e, id: ids.get(e.id) ?? e.id })), ...list].sort((a, b) => b.at - a.at)
+      return merged.list
     },
   )
   await change(
     $,
     'feedback',
     raw => (Array.isArray(raw) ? (raw as { project?: unknown; entry?: unknown }[]) : []),
-    rows => rows.map(f => (f.project !== oldKey ? f : { ...f, project: NO_FOLDER, entry: ids.get(String(f.entry)) ?? f.entry })),
+    rows => rows.map(f => (f.project !== from ? f : { ...f, project: to, entry: ids.get(String(f.entry)) ?? f.entry })),
   )
-  await $.store.set('adopted', [...done, oldKey].slice(-200))
-  await update($, recordRevAtom, n => n + 1)
 }
 
 const isEntry = (e: unknown): e is Entry =>
@@ -294,29 +298,142 @@ export async function makeRoom($: EngineInterface, budget = BUDGET): Promise<voi
   }
 }
 
+// The full path of each record's folder: its key holds only the name and a
+// hash. Records from before this was kept have none until the folder is used.
+const FOLDERS = 'folders'
+const cleanFolders = (raw: unknown): Record<string, string> =>
+  raw !== null && typeof raw === 'object'
+    ? Object.fromEntries(Object.entries(raw).filter((pair): pair is [string, string] => typeof pair[1] === 'string'))
+    : {}
+
+/** Keeps the path of this project's folder beside its record. Says nothing when it cannot. */
+export async function noteFolder($: EngineInterface): Promise<void> {
+  try {
+    const folder = await recordFolder($)
+    if (isNoFolder(folder)) return
+    const key = folderKey(folder)
+    if (cleanFolders(await $.store.get(FOLDERS))[key] === folder) return
+    if ((await loadRecord($, key)).length === 0) return
+    await change($, FOLDERS, cleanFolders, all => ({ ...all, [key]: folder }))
+  } catch {
+    // Without its path a record is listed by its folder's name alone.
+  }
+}
+
+async function forgetFolder($: EngineInterface, key: string): Promise<void> {
+  if (cleanFolders(await $.store.get(FOLDERS).catch(() => undefined))[key] === undefined) return
+  await change($, FOLDERS, cleanFolders, all => Object.fromEntries(Object.entries(all).filter(([k]) => k !== key))).catch(() => undefined)
+}
+
+/** A record kept for another folder than this session's. */
+export type OtherRecord = {
+  key: string
+  /** The folder's name, in words for the person. */
+  name: string
+  path?: string
+  count: number
+  /** When its latest decision was made. */
+  latest?: number
+  /** Its folder has the name of this one. */
+  isNamesake: boolean
+  /** The leftover of a session without a folder, whose decisions are in the shared record already. */
+  isCopied: boolean
+}
+
+const nameIn = (key: string): string => key.replace(/^record:/, '').replace(/-[a-z0-9]+$/, '')
+
+async function adoptedKeys($: EngineInterface): Promise<string[]> {
+  const adopted = await $.store.get('adopted').catch(() => undefined)
+
+  return Array.isArray(adopted) ? adopted.filter((k): k is string => typeof k === 'string') : []
+}
+
+/** Whether any other folder has a record. */
+export async function hasOtherRecords($: EngineInterface): Promise<boolean> {
+  const own = await projectKey($)
+
+  return (await $.store.keys()).some(k => k.startsWith('record:') && k !== own)
+}
+
+/** Every record but this project's: those of folders with this one's name first, then by their latest decision. */
+export async function otherRecords($: EngineInterface): Promise<OtherRecord[]> {
+  const own = await projectKey($)
+  const folders = cleanFolders(await $.store.get(FOLDERS).catch(() => undefined))
+  const adopted = await adoptedKeys($)
+  const out: OtherRecord[] = []
+  for (const key of await $.store.keys()) {
+    if (!key.startsWith('record:') || key === own) continue
+    const list = await readRecord($, key)
+    const path = folders[key]
+    out.push({
+      key,
+      name: key === NO_FOLDER ? 'Sessions without a folder' : path === undefined ? nameIn(key) : folderName(path),
+      ...(path === undefined ? {} : { path }),
+      count: list.length,
+      ...(list.length === 0 ? {} : { latest: Math.max(...list.map(e => e.at)) }),
+      isNamesake: own !== NO_FOLDER && key !== NO_FOLDER && nameIn(key) === nameIn(own),
+      isCopied: adopted.includes(key),
+    })
+  }
+
+  return out.sort((a, b) => Number(b.isNamesake) - Number(a.isNamesake) || (b.latest ?? 0) - (a.latest ?? 0))
+}
+
 /**
- * Deletes this project's record and its likes and dislikes, and takes what
- * its entries taught of the person's habits back out. Answers false when the
- * record could not be deleted.
+ * Moves another folder's record into this project's, with its likes and
+ * dislikes. The old one is deleted last, and only when all it holds has come
+ * over: moving again after a failure adds nothing twice. Answers false when it
+ * could not be moved.
  */
-export async function clearRecord($: EngineInterface): Promise<boolean> {
-  const key = await projectKey($)
+export async function moveRecordHere($: EngineInterface, from: string): Promise<boolean> {
+  const to = await projectKey($)
+  if (from === to) return false
+  try {
+    const entries = await loadRecord($, from)
+    await bringOver($, from, to, entries)
+    const now = await loadRecord($, from)
+    if (JSON.stringify(now) !== JSON.stringify(entries)) throw new Error('it changed meanwhile')
+    await $.store.delete(from)
+  } catch {
+    await update($, recordRevAtom, n => n + 1)
+
+    return false
+  }
+  await forgetFolder($, from)
+  await noteFolder($)
+  await update($, recordRevAtom, n => n + 1)
+
+  return true
+}
+
+/**
+ * Deletes a record, this project's unless another is named, with its likes and
+ * dislikes, and takes what its entries taught of the person's habits back out.
+ * Answers false when the record could not be deleted.
+ */
+export async function clearRecord($: EngineInterface, other?: string): Promise<boolean> {
+  const key = other ?? (await projectKey($))
   const was = await loadRecord($, key)
+  // A leftover's decisions count in the shared record, which still has them.
+  const isCopied = (await adoptedKeys($)).includes(key)
   try {
     await $.store.delete(key)
   } catch {
     return false
   }
-  let patterns = await loadPatterns($)
-  // A removed entry already gave its counts back when it was removed.
-  for (const e of was) if (e.status !== 'removed') patterns = untally(patterns, e)
-  await savePatterns($, patterns)
+  if (!isCopied) {
+    let patterns = await loadPatterns($)
+    // A removed entry already gave its counts back when it was removed.
+    for (const e of was) if (e.status !== 'removed') patterns = untally(patterns, e)
+    await savePatterns($, patterns)
+  }
   await change(
     $,
     'feedback',
     raw => (Array.isArray(raw) ? (raw as { project?: unknown }[]) : []),
     rows => rows.filter(f => f.project !== key),
   ).catch(() => undefined)
+  await forgetFolder($, key)
   await update($, recordRevAtom, n => n + 1)
 
   return true
@@ -336,6 +453,7 @@ export async function changeRecord(
   let list: Entry[] | undefined
   try {
     list = await change($, key, raw => (Array.isArray(raw) ? raw.filter(isEntry) : []), edit)
+    await noteFolder($)
     await makeRoom($)
   } catch {
     $.ui.toast('Decision sent, but the record was not saved', { timeoutMs: 8000 })

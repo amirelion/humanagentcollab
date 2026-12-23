@@ -10,6 +10,7 @@ import { exportMarkdown } from './export'
 import { accent, changeEntry, day, filterEntries, isAnswered, live, missingText, retally, reworkText, setRemovedIn, shownValue, standing, untally, whoLine } from './model'
 import { thumbs } from './feedback'
 import { lookFor } from './looks'
+import { drawOthers } from './others'
 import { changeRecord, clearRecord, loadPatterns, loadRecord, projectKey, projectName, savePatterns } from './store'
 import { GRAY } from './svg'
 
@@ -101,7 +102,14 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
   // Each answer as it stands: one whose replacement was removed is open again.
   const all = standing(await loadRecord($, await projectKey($)))
   const whose = `Decisions for ${await projectName($)}`
-  if (all.length === 0) return <Text dimColor>{`${whose}: none on record yet.`}</Text>
+  const others = await drawOthers($, el, all.length)
+  if (all.length === 0) {
+    return (
+      <Box flexDirection="column" gap={1}>
+        {kids(<Text dimColor>{`${whose}: none on record yet.`}</Text>, others)}
+      </Box>
+    )
+  }
   const list = filterEntries(all, view.filter)
   const removed = filterEntries(all, 'removed').length
 
@@ -364,6 +372,7 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
             }
           />
         ),
+        others,
       )}
     </Box>
   )
