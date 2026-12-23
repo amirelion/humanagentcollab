@@ -67,10 +67,12 @@ export type Answer = {
 export type Pending = {
   request: Request
   draft: { [id: string]: Json }
+  /** The notes for Claude, by decision. */
   notes: { [id: string]: string }
   /** What the person is betting on, by decision. */
   assumptions: { [id: string]: string }
   open: string[]
+  /** What the person typed instead of using the control, by decision, where several are asked together. */
   other: { [id: string]: string }
   /** The decisions the person has set something on. */
   touched: string[]

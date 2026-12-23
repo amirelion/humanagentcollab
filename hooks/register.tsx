@@ -23,7 +23,7 @@ import { kids } from './controls/types'
 import { drawRequest } from './decision'
 import { dislikes, drawThumbs, feedbackSummary, loadFeedback } from './feedback'
 import { exportMarkdown, logForClaude } from './export'
-import { addEntries, current, entryLine, initialValue, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally } from './model'
+import { addEntries, current, entryLine, initialValue, matchesQuery, normalize, partsOf, shapeOf, shownLine, snap, summarize, tally, untyped } from './model'
 import { drawPanel } from './panel'
 import { drawRecord } from './record'
 import { notes, section } from './prompt'
@@ -764,7 +764,7 @@ export const register: Register = on => {
         const d = p.request.reqId === reqId && p.answers === undefined ? p.request.decisions.find(x => x.id === did) : undefined
         const fitted = d === undefined ? undefined : fit(d, p.draft[d.id])
 
-        return fitted === undefined ? p : { ...p, draft: { ...p.draft, [d!.id]: fitted }, touched: [...new Set([...p.touched, d!.id])] }
+        return fitted === undefined ? p : { ...untyped(p, d!.id), draft: { ...p.draft, [d!.id]: fitted }, touched: [...new Set([...p.touched, d!.id])] }
       }),
     )
     if ((await read($, panelAtom)).editing === reqId) {

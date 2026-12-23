@@ -8,6 +8,7 @@ import type {
   Level,
   Option,
   Patterns,
+  Pending,
   Request,
 } from '../types'
 
@@ -484,6 +485,16 @@ export function isAnswered(d: Decision, v: Json | undefined): boolean {
     case 'allocation':
       return isObject(v) && Object.values(partsOf(d, v)).every(n => n >= 0) && leftOf(d, v) === 0
   }
+}
+
+/** What `Pending.open` holds while a decision's own-answer box is open. */
+export const otherKey = (id: string): string => `other/${id}`
+
+/** A waiting request with a decision's typed answer dropped and its box closed: its control counts again. */
+export function untyped(p: Pending, id: string): Pending {
+  const { [id]: _, ...other } = p.other
+
+  return { ...p, other, open: p.open.filter(k => k !== otherKey(id)) }
 }
 
 /** What to tell the person who presses Choose on a decision that has no answer yet. */
