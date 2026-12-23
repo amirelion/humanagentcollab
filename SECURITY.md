@@ -18,7 +18,10 @@ Claude Code gives mods, and:
   machine (settings, the decision record, likes and dislikes, habits);
 - sends nothing over the network;
 - runs no shell commands and reads no files in your project;
-- adds the latest decisions from the record to what Claude reads, as quoted text.
+- adds the latest decisions from the record to what Claude reads. Everything
+  recorded (titles, questions, labels, answers, notes, assumptions) is in quotes
+  and on one line, there and in what HAC's tools hand back. The exception is the
+  Markdown decision log, a document to save or share.
 
 ## Supported versions
 

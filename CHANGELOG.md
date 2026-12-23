@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: some recorded text (titles, questions, notes, typed answers, the names of switches and ranked items) reached Claude without quotes. All of it is now quoted, on one line ([#11](https://github.com/amirelion/humanagentcollab/issues/11)).
+
 ## 0.3.0 - 2026-12-19
 
 - HAC for Google Antigravity: a separate plugin, in [antigravity/](antigravity/README.md), with the same controls, record and looks.

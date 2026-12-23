@@ -1,7 +1,7 @@
 import type { Entry, Patterns, Settings } from '../types'
 import type { Control } from './controls/types'
 import { DECIDE, DECISIONS, LOOK } from './atoms'
-import { quoted, valueText } from './model'
+import { claudeText, quoted } from './model'
 
 const TONES = [
   'plain and to the point: no jokes, no flourishes',
@@ -72,7 +72,7 @@ export function notes(
       `${total} decision${total === 1 ? '' : 's'} on record for this project (\`${DECISIONS}\` reads them all). Do not ask again what is already decided; to reopen one, pass its id as \`replaces\`. Latest:`,
       ...recent.slice(0, 10).map(
         e =>
-          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : valueText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${e.by}` : ''})`,
+          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : claudeText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${e.by}` : ''})`,
       ),
     )
   }

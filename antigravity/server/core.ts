@@ -550,44 +550,49 @@ export function quoted(str: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
-export function valueText(d: Decision, v: Json | undefined): string {
+/** A value in words for the agent; every label is in quotes unless `name` says otherwise. */
+export function valueText(d: Decision, v: Json | undefined, name: (label: string) => string = quoted): string {
   if (v === undefined || v === null) return 'nothing'
+  // Too short to quote, but a line break in it would still start a new line.
+  const unit = (d.unit ?? '').replace(/\s+/g, ' ')
   switch (shapeOf(d)) {
     case 'options': {
-      const name = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
-      return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
+      const option = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
+      return Array.isArray(v) ? v.map(option).join(', ') || 'nothing' : option(v)
     }
     case 'items': {
       if (!isObject(v)) return quoted(String(v))
-      return (d.items ?? []).map(i => `${i.label}: ${v[i.id] === true ? 'yes' : 'no'}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${v[i.id] === true ? 'yes' : 'no'}`).join('; ')
     }
     case 'order': {
       if (!Array.isArray(v)) return quoted(String(v))
       return v
-        .map((id, idx) => `#${idx + 1} ${d.items?.find(i => i.id === id)?.label ?? String(id)}`)
+        .map((id, idx) => `#${idx + 1} ${name(d.items?.find(i => i.id === id)?.label ?? String(id))}`)
         .join(' → ')
     }
     case 'allocation': {
       if (!isObject(v)) return quoted(String(v))
-      const unit = d.unit ?? '%'
       return (d.items ?? [])
-        .map(i => `${i.label}: ${v[i.id] ?? 0}${unit}`)
+        .map(i => `${name(i.label)}: ${v[i.id] ?? 0}${unit || '%'}`)
         .join('; ')
     }
     case 'range': {
       if (typeof v !== 'number') return quoted(String(v))
       const ends =
         d.minLabel !== undefined || d.maxLabel !== undefined
-          ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
+          ? ` (from ${[d.min, d.minLabel && name(d.minLabel), 'to', d.max, d.maxLabel && name(d.maxLabel)].filter(part => part !== undefined).join(' ')})`
           : ` (range ${d.min} to ${d.max})`
-      return `${v}${d.unit ?? ''}${ends}`
+      return `${v}${unit}${ends}`
     }
     case 'point': {
       if (!isObject(v)) return quoted(String(v))
-      return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
+      return `${name(d.xLabel ?? 'x')} ${String(v.x)}, ${name(d.yLabel ?? 'y')} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
   }
 }
+
+// What the user just wrote goes to the agent whole: only the record's lines are cut.
+const whole = (text: string): string => quoted(text, Infinity)
 
 export function summarize(request: Request, answers: Answer[]): string {
   return request.decisions
@@ -599,15 +604,15 @@ export function summarize(request: Request, answers: Answer[]): string {
         a.by === 'dismissed'
           ? 'dismissed without an answer'
           : a.by === 'typed'
-            ? `typed my own answer: ${quoted(String(a.value))} (typed)`
+            ? `typed my own answer: ${whole(String(a.value))} (typed)`
             : a.by === 'parked'
               ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
               : a.by === 'agent'
                 ? `pressed "Decide for me", so your pick stands: ${value} (agent)`
                 : `chose ${value} (user)`
-      const note = a.note && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
-      const assumption = a.assumption && a.assumption.trim() !== '' ? ` Assumption/Revisit trigger: ${a.assumption.trim()}` : ''
-      return [`- **${d.prompt}**: ${said}.${note}${assumption}`]
+      const note = a.note && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
+      const assumption = a.assumption && a.assumption.trim() !== '' ? ` Assumption/Revisit trigger: ${whole(a.assumption)}` : ''
+      return [`- ${quoted(d.prompt)}: ${said}.${note}${assumption}`]
     })
     .join('\n')
 }
@@ -820,7 +825,7 @@ export function untally(p: Patterns, e: Entry): Patterns {
 export function entryLine(e: Entry): string {
   const proj = e.project && e.project !== 'default' ? `[${e.project}] ` : ''
   return (
-    `${e.id} · ${proj}${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${proj}${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${valueText(e.decision, e.value)} (${e.by})` +
     (e.note ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
@@ -851,11 +856,13 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
     '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
   ]
 
+  // The log is a document to share, so its labels stay as written.
+  const asIs = (label: string): string => label
   const cleanCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
   for (const e of live) {
     const d = new Date(e.at).toISOString().slice(0, 10)
     lines.push(
-      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value))} | ${e.by} | ${e.decision.door} | ${e.status} |`,
+      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value, asIs))} | ${e.by} | ${e.decision.door} | ${e.status} |`,
     )
   }
 
@@ -864,11 +871,11 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
     lines.push('', '## Notes, Assumptions & Revisions', '')
     for (const e of withNotes) {
       lines.push(`### ${e.id} — ${e.title}: ${e.decision.prompt}`)
-      lines.push(`- **Current choice:** ${valueText(e.decision, e.value)} (${e.by})`)
+      lines.push(`- **Current choice:** ${valueText(e.decision, e.value, asIs)} (${e.by})`)
       if (e.note) lines.push(`- **Note:** ${e.note}`)
       if (e.assumption) lines.push(`- **Assumption / Revisit trigger:** ${e.assumption}`)
       if (e.history.length > 0) {
-        const prev = e.history.map(h => `${valueText(e.decision, h.value)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
+        const prev = e.history.map(h => `${valueText(e.decision, h.value, asIs)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
         lines.push(`- **Previous:** ${prev}`)
       }
       lines.push('')

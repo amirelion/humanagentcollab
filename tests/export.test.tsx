@@ -142,7 +142,7 @@ test('an assumption goes from the field to Claude, the record, the decisions too
   await ui.press({ key: 'd1/o2' })
   await ui.press({ key: 'choose' })
 
-  expect((await call).result).toContain('Ship it?: chose "Later" (user). Assumption: Demand holds')
+  expect((await call).result).toContain('"Ship it?": chose "Later" (user). Assumption: "Demand holds"')
   expect(record(w)[0]).toMatchObject({ value: 'o2', assumption: 'Demand holds' })
   const run = async (input: object) => ((await $.tool.run({ tool: DECISIONS, ...input } as never)) as unknown as { result: string }).result
   expect(await run({ query: 'demand' })).toContain(' · assumption: "Demand holds"')

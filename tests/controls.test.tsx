@@ -27,7 +27,7 @@ test('switches start on Claude\'s pick, flip on a press, and return each item as
   await ui.press({ key: 'd1/i1' })
   await ui.press({ key: 'choose' })
 
-  expect((await call).result).toContain('Dark mode: yes; Export: yes')
+  expect((await call).result).toContain('"Dark mode": yes; "Export": yes')
   expect(record(w)[0]).toMatchObject({ value: { i1: true, i2: true }, by: 'user' })
   await ui.unmount()
 })

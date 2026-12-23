@@ -117,7 +117,7 @@ test('/hac feedback, and the decisions tool asked for feedback, list the counts 
     expect(text).toMatch(/1 liked, 2 disliked/)
     expect(text).toMatch(/Too much text: 2/)
     expect(text).toMatch(/Tone off: 1/)
-    expect(text).toMatch(/T3 — Where\? \(cards, text minimal, tone 3\): Too much text, Tone off/)
+    expect(text).toMatch(/"T3" — "Where\?" \(cards, text minimal, tone 3\): Too much text, Tone off/)
   }
 })
 

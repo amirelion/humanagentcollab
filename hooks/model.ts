@@ -499,66 +499,82 @@ export function quoted(text: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
-/** A value in words, for Claude and for the record; `said` writes out what a person typed, and the names of options. */
-export function valueText(d: Decision, v: Json | undefined, said: (text: string) => string = quoted): string {
+/**
+ * A value in words; `said` writes out what a person typed, and the names of
+ * options, and `name` every other label. For Claude, use `claudeText`.
+ */
+export function valueText(
+  d: Decision,
+  v: Json | undefined,
+  said: (text: string) => string = quoted,
+  name: (label: string) => string = label => label,
+): string {
   if (v === undefined || v === null) return 'nothing'
+  // Too short to quote, but a line break in it would still start a new line.
+  const unit = (d.unit ?? '').replace(/\s+/g, ' ')
   switch (shapeOf(d)) {
     case 'options': {
-      const name = (id: Json): string => said(d.options?.find(o => o.id === id)?.label ?? String(id))
+      const option = (id: Json): string => said(d.options?.find(o => o.id === id)?.label ?? String(id))
 
-      return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
+      return Array.isArray(v) ? v.map(option).join(', ') || 'nothing' : option(v)
     }
     case 'items': {
       if (!isObject(v)) return said(String(v))
       const picked = v
 
-      return (d.items ?? []).map(i => `${i.label}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
     }
     case 'range': {
       if (typeof v !== 'number') return said(String(v))
       const ends =
         d.minLabel !== undefined || d.maxLabel !== undefined
-          ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
+          ? ` (from ${[d.min, d.minLabel && name(d.minLabel), 'to', d.max, d.maxLabel && name(d.maxLabel)].filter(part => part !== undefined).join(' ')})`
           : ` (range ${d.min} to ${d.max})`
 
-      return `${v}${d.unit ?? ''}${ends}`
+      return `${v}${unit}${ends}`
     }
     case 'point': {
       if (!isObject(v)) return said(String(v))
 
-      return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
+      return `${name(d.xLabel ?? 'x')} ${String(v.x)}, ${name(d.yLabel ?? 'y')} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
     case 'order': {
       if (!Array.isArray(v)) return said(String(v))
 
-      return v.map((id, i) => `#${i + 1} ${d.items?.find(x => x.id === id)?.label ?? String(id)}`).join(' → ')
+      return v.map((id, i) => `#${i + 1} ${name(d.items?.find(x => x.id === id)?.label ?? String(id))}`).join(' → ')
     }
     case 'allocation': {
       if (!isObject(v)) return said(String(v))
       const parts = partsOf(d, v)
 
-      return (d.items ?? []).map(i => `${i.label}: ${parts[i.id]}${d.unit ?? ''}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${parts[i.id]}${unit}`).join('; ')
     }
   }
 }
 
+/** A value in words for Claude, with every label in quotes, as the record may be read long after it was written. */
+export const claudeText = (d: Decision, v: Json | undefined): string => valueText(d, v, quoted, quoted)
+
+// What the person just wrote goes to Claude whole: only the record's lines are cut.
+const whole = (text: string): string => quoted(text, Infinity)
+
 function line(d: Decision, a: Answer): string {
-  const value = valueText(d, a.value)
+  const value = claudeText(d, a.value)
   const said =
     a.by === 'dismissed'
       ? 'dismissed without an answer'
       : a.by === 'typed'
-        ? `the user typed their own answer: "${String(a.value)}" (typed)`
+        ? `the user typed their own answer: ${whole(String(a.value))} (typed)`
         : a.by === 'parked'
           ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
           : a.by === 'claude'
             ? `the user pressed "Decide for me", so your pick stands: ${value} (claude)`
             : `chose ${value} (user)`
-  const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
+  const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
 
-  const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${a.assumption.trim()}` : ''
+  const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${whole(a.assumption)}` : ''
 
-  return `${d.prompt}: ${said}.${note}${bet}`
+  return `${quoted(d.prompt)}: ${said}.${note}${bet}`
 }
 
 /** One line per decision, for the model. */
@@ -758,18 +774,18 @@ export function usualSpot(p: Patterns, d: Decision): number | undefined {
   return snap(d, (d.min ?? 0) + seen.mean * ((d.max ?? 100) - (d.min ?? 0)))
 }
 
-/** The few words the finished question's row shows. */
+/** The few words the finished question's row shows. Claude reads them too, as the first line of the result. */
 export function shownLine(request: Request, answers: Answer[]): string {
   const parts = request.decisions.flatMap(d => {
     const a = answers.find(x => x.id === d.id)
     if (a === undefined) return []
-    const value = valueText(d, a.value)
+    const value = claudeText(d, a.value)
 
     return [
       a.by === 'dismissed'
         ? 'Dismissed'
         : a.by === 'typed'
-          ? `Typed: "${String(a.value)}"`
+          ? `Typed: ${quoted(String(a.value))}`
           : a.by === 'parked'
             ? `Parked · going on with ${value}`
             : a.by === 'claude'
@@ -920,7 +936,7 @@ export function whoLine(e: Entry): string {
 /** One entry as a line of text for Claude, led by its id. */
 export function entryLine(e: Entry): string {
   return (
-    `${e.id} · ${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${claudeText(e.decision, e.value)} (${e.by})` +
     (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption !== undefined && e.assumption !== '' ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
@@ -949,7 +965,7 @@ export function reworkText(e: Entry, from: Json, to: Json, isFull: boolean): str
     : ''
 
   return (
-    `Decision ${quoted(e.title)} changed from ${valueText(e.decision, from)} to ${valueText(e.decision, to)}${note}.` +
+    `Decision ${quoted(e.title)} changed from ${claudeText(e.decision, from)} to ${claudeText(e.decision, to)}${note}.` +
     ` Rework what depended on it.${asked}`
   )
 }

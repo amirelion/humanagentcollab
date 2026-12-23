@@ -27,7 +27,7 @@ for (const surface of [...SURFACES, 'terminal'] as const) {
     await ui.press({ key: 'd1/i3/minus' })
     await ui.press({ key: 'choose' })
 
-    expect((await call).result).toMatch(/^Chose Ads: 45%; Events: 35%; Content: 20%\n/)
+    expect((await call).result).toMatch(/^Chose "Ads": 45%; "Events": 35%; "Content": 20%\n/)
     expect(record(w)[0]).toMatchObject({ value: { i1: 45, i2: 35, i3: 20 }, by: 'user' })
     await ui.unmount()
   })

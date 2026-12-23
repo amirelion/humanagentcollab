@@ -22,7 +22,7 @@ for (const surface of [...SURFACES, 'terminal'] as const) {
     await ui.press({ key: 'd1/i1/down' })
     await ui.press({ key: 'choose' })
 
-    expect((await call).result).toMatch(/^Chose #1 Price → #2 Design → #3 Speed\n/)
+    expect((await call).result).toMatch(/^Chose #1 "Price" → #2 "Design" → #3 "Speed"\n/)
     expect(record(w)[0]).toMatchObject({ value: ['i2', 'i3', 'i1'], by: 'user' })
     await ui.unmount()
   })
@@ -107,7 +107,7 @@ test('a ranking on the record can be put in another order', async ($, on) => {
   await ui.press({ key: 'save' })
 
   expect(record(w)[0]).toMatchObject({ value: ['c', 'a', 'b'] })
-  expect(w.prompts[0]).toContain('from #1 A → #2 B → #3 C to #1 C → #2 A → #3 B')
+  expect(w.prompts[0]).toContain('from #1 "A" → #2 "B" → #3 "C" to #1 "C" → #2 "A" → #3 "B"')
   await ui.unmount()
 })
 
