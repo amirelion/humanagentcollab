@@ -1,7 +1,7 @@
 {
   "name": "hac",
   "displayName": "HumanAgentCollab",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Shows Claude's questions as visual controls, sends the answer back, and keeps a record of every decision.",
   "author": {
     "name": "Amir Elion",
