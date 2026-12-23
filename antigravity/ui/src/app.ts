@@ -36,7 +36,7 @@ interface AppState {
   createdIds?: { decisionId: string; entryId: string }[]
 }
 
-const app = new App({ name: 'HumanAgentCollab', version: '1.1.0' }, {})
+const app = new App({ name: 'HumanAgentCollab', version: '1.1.1' }, {})
 
 let state: AppState | null = null
 let pinnedMode: 'decide' | 'panel' = 'panel'

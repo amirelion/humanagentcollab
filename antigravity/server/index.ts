@@ -102,7 +102,7 @@ function statePayload(data: StoreData, mode: 'decide' | 'panel', initialTab?: st
 }
 
 const server = new Server(
-  { name: 'hac', version: '1.1.0' },
+  { name: 'hac', version: '1.1.1' },
   { capabilities: { tools: {}, resources: {} } },
 )
 

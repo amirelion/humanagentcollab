@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 - 2026-12-23
 
 - Fixed: with several decisions in one question, **Something else** wrote the same text to all of them and replaced the picks already made. It now answers one decision, as does **Add a note**, and Decide, Park and Dismiss leave what you answered alone ([#9](https://github.com/amirelion/humanagentcollab/issues/9)).
 - The record now tells a value you set from one you accepted as shown, by pressing Choose without touching the control. Accepted values no longer count toward where you usually set a slider ([#10](https://github.com/amirelion/humanagentcollab/issues/10)).
 - Changed: Claude must say for every decision whether it is hard to undo. HAC used to take a missing label for "easy to change later", which quietly dropped the guard; now the call is refused and Claude adds it. Questions from Claude's built-in box, which has no such label, say so ([#8](https://github.com/amirelion/humanagentcollab/issues/8)).
 - Fixed: some recorded text (titles, questions, notes, typed answers, the names of switches and ranked items) reached Claude without quotes. All of it is now quoted, on one line ([#11](https://github.com/amirelion/humanagentcollab/issues/11)).
+- HAC for Google Antigravity is 1.1.1, with the same changes. It already kept typed answers and notes in a group apart.
 
 ## 0.3.0 - 2026-12-19
 
