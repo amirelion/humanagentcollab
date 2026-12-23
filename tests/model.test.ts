@@ -17,9 +17,11 @@ import {
   tally,
   valueText,
 } from '../hooks/model'
+import { DECIDE_SCHEMA } from '../hooks/schema'
+import { withDoors } from './kit'
 import type { Answer, Entry, Patterns, Request } from '../types'
 
-const ask = (decisions: unknown[], extra: object = {}): unknown => ({
+const ask = (decisions: unknown[], extra: object = {}): unknown => withDoors({
   title: 'Newsletter archive',
   decisions,
   ...extra,
@@ -41,6 +43,16 @@ test('normalize fills ids, door and via', () => {
   expect(request.startedAt).toBe(1000)
   expect(request.decisions[0]).toMatchObject({ id: 'd1', kind: 'cards', door: 'two-way' })
   expect(request.decisions[0]!.options!.map(o => o.id)).toEqual(['o1', 'o2'])
+})
+
+test('a decision without a door, or with an unknown one, is refused and told what to add; the built-in box says none', () => {
+  for (const door of [undefined, 'sideways', null]) {
+    const input = { title: 'T', decisions: [{ prompt: 'Where?', options: two, door }] }
+    expect(normalize(input, 0, 'r1')).toMatchObject({ error: expect.stringMatching(/^decisions\[0\]\.door is required: "one-way".*"two-way"/) })
+    const boxed = ok({ ...input, via: 'standard-box' }).decisions[0]!
+    expect(boxed.door).toBeUndefined()
+  }
+  expect((DECIDE_SCHEMA as { properties: { decisions: { items: { required: string[] } } } }).properties.decisions.items.required).toContain('door')
 })
 
 test('unknown kind with options becomes cards', () => {

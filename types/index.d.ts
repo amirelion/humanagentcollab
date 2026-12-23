@@ -22,6 +22,7 @@ export type Decision = {
   kind: string
   prompt: string
   detail?: string
+  /** How hard it is to undo; left out only for a question from Claude's built-in box, which does not say. */
   door?: Door
   recommendation?: { value: Json; confidence: number; reason?: string }
   default?: Json

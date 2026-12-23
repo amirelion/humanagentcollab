@@ -68,6 +68,10 @@ function doorBadge(el: El, d: Decision): RenderElement {
     <Text size="caption" weight="semibold" color="error">
       One-way door · hard to undo
     </Text>
+  ) : d.door === undefined ? (
+    <Text size="caption" dimColor>
+      Claude did not say how hard this is to undo
+    </Text>
   ) : (
     <Text size="caption" color="success">
       Two-way door · easy to change later

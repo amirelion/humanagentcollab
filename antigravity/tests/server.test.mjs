@@ -51,7 +51,7 @@ async function start(dir) {
       await call('decide', {
         title: 'T',
         project,
-        decisions: [{ id: 'q', prompt: 'Pick', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], default: 'a' }],
+        decisions: [{ id: 'q', prompt: 'Pick', door: 'two-way', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], default: 'a' }],
       })
     ).structuredContent.request.reqId
   const answer = (reqId, extra = {}) =>
@@ -174,7 +174,7 @@ test('the agent cannot settle a question that is hard to undo, or where its pick
   const s = await start(dir)
   const options = [{ id: 'a', label: 'A', meters: { risk: 4 } }, { id: 'b', label: 'B', meters: { risk: 3 } }, { id: 'c', label: 'C', risky: true }]
   const settle = async (decision, by) => {
-    const asked = await s.call('decide', { title: 'T', decisions: [{ id: 'q', prompt: 'Pick', options, ...decision }] })
+    const asked = await s.call('decide', { title: 'T', decisions: [{ id: 'q', prompt: 'Pick', door: 'two-way', options, ...decision }] })
     return (await s.answer(asked.structuredContent.request.reqId, { by })).isError === true
   }
   const pick = value => ({ recommendation: { value, confidence: 80 } })
@@ -186,6 +186,17 @@ test('the agent cannot settle a question that is hard to undo, or where its pick
   assert.equal(await settle(pick('a'), 'user'), false)
   assert.equal(await settle(pick('b'), 'agent'), false)
   assert.equal(load(dir).entries.length, 2)
+})
+
+test('a decision without a door, or with an unknown one, is refused and says what to add', async () => {
+  const dir = freshDir()
+  const s = await start(dir)
+  for (const door of [undefined, 'sideways']) {
+    const got = await s.call('decide', { title: 'T', decisions: [{ prompt: 'Pick', options: ['A', 'B'], door }] })
+    assert.equal(got.isError, true)
+    assert.match(got.content[0].text, /decisions\[0\]\.door is required: "one-way".*"two-way"/)
+  }
+  assert.equal(fs.existsSync(storeFile(dir)), false)
 })
 
 test('the skill header is valid YAML: a quoted description', () => {
@@ -209,7 +220,7 @@ test('nothing recorded reaches the agent outside quotes or on a line of its own'
   ]
   const texts = []
   for (const [over, value] of asked) {
-    const shown = await s.call('decide', { title: sly, decisions: [{ id: 'q', prompt: sly, ...over }] })
+    const shown = await s.call('decide', { title: sly, decisions: [{ id: 'q', prompt: sly, door: 'two-way', ...over }] })
     const said = await s.answer(shown.structuredContent.request.reqId, { value, note: sly, assumption: sly })
     texts.push(shown.content[0].text, said.content[0].text)
   }

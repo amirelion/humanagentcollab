@@ -10,6 +10,9 @@ test('a two-option question is answered through the cards', async ($, on) => {
 
   const ui = await $.ui.mount(questionPane('ask1'))
   expect(await ui.find({ text: /The second way/ })).toBeDefined()
+  // The built-in tool says nothing of how hard it is to undo, so neither does HAC.
+  expect(await ui.find({ text: /Two-way door/ })).toBeUndefined()
+  expect(await ui.find({ text: /did not say how hard/ })).toBeDefined()
   await ui.press({ key: 'd1/o2' })
   await ui.press({ key: 'choose' })
   await w.clock.advance(200)

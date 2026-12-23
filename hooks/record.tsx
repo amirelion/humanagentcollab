@@ -226,7 +226,7 @@ export async function drawRecord($: EngineInterface, el: El, surface: RenderSurf
     const color = colorOf(e, look, isReplaced)
     const isUntold = (view.untold ?? []).includes(e.id) && e.history.length > 0
     const meta = [
-      e.decision.door === 'one-way' ? 'one-way' : 'two-way',
+      e.decision.door,
       day(e.at),
       e.via === 'standard-box' ? "Claude's own question" : undefined,
       e.history.length > 0 ? `changed ${e.history.length}×` : undefined,

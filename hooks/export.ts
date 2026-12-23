@@ -41,7 +41,7 @@ export function exportMarkdown(entries: Entry[], scope: string, now: number): st
     '| ID | Date | Decision | Choice | By | Door | Status |',
     '| :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
     ...list.map(
-      e => `| ${[e.id, day(e.at), plain(e.decision.prompt), choice(e), e.by, e.decision.door ?? 'two-way', replaced(e) ?? e.status].join(' | ')} |`,
+      e => `| ${[e.id, day(e.at), plain(e.decision.prompt), choice(e), e.by, e.decision.door ?? 'not stated', replaced(e) ?? e.status].join(' | ')} |`,
     ),
   ]
 

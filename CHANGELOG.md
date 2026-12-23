@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Changed: Claude must say for every decision whether it is hard to undo. HAC used to take a missing label for "easy to change later", which quietly dropped the guard; now the call is refused and Claude adds it. Questions from Claude's built-in box, which has no such label, say so ([#8](https://github.com/amirelion/humanagentcollab/issues/8)).
 - Fixed: some recorded text (titles, questions, notes, typed answers, the names of switches and ranked items) reached Claude without quotes. All of it is now quoted, on one line ([#11](https://github.com/amirelion/humanagentcollab/issues/11)).
 
 ## 0.3.0 - 2026-12-19

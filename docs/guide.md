@@ -4,7 +4,7 @@ The details behind the [README](../README.md).
 
 ## Everyday use
 
-- Claude calls the `decide` tool whenever it would otherwise list options in text. Its built-in question box is drawn as cards too.
+- Claude calls the `decide` tool whenever it would otherwise list options in text. For each decision it has to say whether it is hard to undo; a call that leaves that out is sent back. Its built-in question box is drawn as cards too. That box has no such label, so HAC says that Claude did not say.
 - `/hac` opens the panel (Decide, Record, Looks, Settings). `/hac on` and `/hac off` switch the mod. `/hac text minimal|standard|full` sets how much each card says, and `/hac tone 1-5` sets how playful Claude's wording is.
 - Under every question: Choose, Decide for me, Park for later, Add a note, Something else, Dismiss. A question that is hard to undo (a one-way door) starts with nothing chosen (a ranking starts in the order it was listed) and has no Decide for me or Park: the pick is yours. The same goes for a question whose recommended or default answer is an option marked risky: Claude can't choose it for you, or go on with it while the question is parked.
 - Those same questions (hard to undo, or with a risky pick or default) also ask **What assumption are we betting on? (optional)**. What you write goes to Claude with your answer and is kept on the record, so you can look at the choice again if it turns out wrong.

@@ -273,7 +273,9 @@ function itemsOf(raw: unknown, kind: string, least: number): NonNullable<Decisio
   return out
 }
 
-function decision(raw: unknown, index: number, taken: Set<string>): Decision | string {
+// Claude's built-in question has no door (`isBoxed`): there it stays unknown. Anywhere
+// else a door left out is asked for, as guessing "two-way" would drop the guard unseen.
+function decision(raw: unknown, index: number, taken: Set<string>, isBoxed: boolean): Decision | string {
   if (!isObject(raw)) return 'must be an object'
   const prompt = text(raw.prompt, 300)
   if (prompt === undefined) return '.prompt is required: the question, in a few words'
@@ -298,11 +300,16 @@ function decision(raw: unknown, index: number, taken: Set<string>): Decision | s
     return `.kind ${asked === undefined ? 'is missing' : `"${asked}" is not known`} and there are no options to draw as cards; use one of: ${Object.keys(SHAPES).join(', ')}`
   }
 
+  const door: Door | undefined = raw.door === 'one-way' || raw.door === 'two-way' ? raw.door : undefined
+  if (door === undefined && !isBoxed) {
+    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later'
+  }
+
   const d: Decision = {
     id: freshId(raw.id, 'd', index, taken),
     kind,
     prompt,
-    door: (raw.door === 'one-way' ? 'one-way' : 'two-way') satisfies Door,
+    ...(door === undefined ? {} : { door }),
   }
   const detail = text(raw.detail, 2000)
   const replaces = text(raw.replaces, 40)
@@ -396,10 +403,11 @@ export function normalize(
     return { error: `\`decisions\` has more than ${MAX_DECISIONS} decisions; ask in smaller groups.` }
   }
 
+  const via = input.via === 'standard-box' ? 'standard-box' : 'hac'
   const taken = new Set<string>()
   const decisions: Decision[] = []
   for (const [i, raw] of input.decisions.entries()) {
-    const made = decision(raw, i, taken)
+    const made = decision(raw, i, taken, via === 'standard-box')
     if (typeof made === 'string') {
       return { error: `decisions[${i}]${made.startsWith('.') ? '' : ' '}${made}` }
     }
@@ -415,7 +423,7 @@ export function normalize(
       title: text(input.title, 80) ?? decisions[0]!.prompt.slice(0, 80),
       ...(context === undefined ? {} : { context }),
       decisions,
-      via: input.via === 'standard-box' ? 'standard-box' : 'hac',
+      via,
       startedAt: now,
       ...(agentId === undefined ? {} : { agentId }),
     },

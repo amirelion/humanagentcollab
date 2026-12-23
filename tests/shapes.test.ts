@@ -5,7 +5,7 @@ import { fromBox, toAsk } from '../hooks/takeover'
 import type { Decision, Json, Request } from '../types'
 
 const request = (raw: object): Request => {
-  const got = normalize({ title: 'T', decisions: [{ prompt: 'Q?', ...raw }] }, 0, 'r1')
+  const got = normalize({ title: 'T', decisions: [{ prompt: 'Q?', door: 'two-way', ...raw }] }, 0, 'r1')
   if ('error' in got) throw new Error(got.error)
 
   return got.request
@@ -18,7 +18,7 @@ const split = (over: object = {}): Decision => made({ kind: 'allocate', items: A
 test('rank and allocate need at least two items', () => {
   for (const kind of ['rank', 'allocate']) {
     for (const items of [undefined, [], ['One']]) {
-      expect(normalize({ decisions: [{ kind, prompt: 'Q?', items }] }, 0, 'r'), `${kind} ${JSON.stringify(items)}`).toMatchObject({ error: expect.stringContaining('.items') })
+      expect(normalize({ decisions: [{ kind, prompt: 'Q?', door: 'two-way', items }] }, 0, 'r'), `${kind} ${JSON.stringify(items)}`).toMatchObject({ error: expect.stringContaining('.items') })
     }
   }
 })

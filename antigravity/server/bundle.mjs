@@ -16285,11 +16285,14 @@ function parseDecision(raw, index, taken) {
   if (kind === undefined) {
     return `.kind ${asked === undefined ? "is missing" : `"${asked}" is unknown`}; use one of: ${Object.keys(SHAPES).join(", ")}`;
   }
+  if (raw.door !== "one-way" && raw.door !== "two-way") {
+    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later';
+  }
   const d = {
     id: freshId(raw.id, "d", index, taken),
     kind,
     prompt,
-    door: raw.door === "one-way" ? "one-way" : "two-way"
+    door: raw.door
   };
   const detail = text(raw.detail, 2000);
   const replaces = text(raw.replaces, 40);
@@ -16897,7 +16900,7 @@ var DECIDE_SCHEMA = {
       maxItems: 12,
       items: {
         type: "object",
-        required: ["prompt"],
+        required: ["prompt", "door"],
         properties: {
           id: { type: "string" },
           kind: {
@@ -16910,7 +16913,7 @@ var DECIDE_SCHEMA = {
           door: {
             type: "string",
             enum: ["one-way", "two-way"],
-            description: "one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way (default): easy to change later."
+            description: "Always say which. one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way: easy to change later. When in doubt, one-way."
           },
           recommendation: {
             type: "object",

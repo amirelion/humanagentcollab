@@ -304,7 +304,7 @@ test('a day is the one on the clock where the person is', () => {
 })
 
 const replacing = (list: Entry[], replaces: string): Entry[] => {
-  const got = normalize({ decisions: [{ prompt: 'Where?', options: ['A', 'B'], replaces }] }, 0, 'r')
+  const got = normalize({ decisions: [{ prompt: 'Where?', door: 'two-way', options: ['A', 'B'], replaces }] }, 0, 'r')
   if ('error' in got) throw new Error(got.error)
 
   return addEntries(list, got.request, [{ id: 'd1', value: 'o1', by: 'user' }], 's', 0)

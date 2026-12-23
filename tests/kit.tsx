@@ -197,9 +197,16 @@ export const ASK = { title: 'Newsletter archive', decisions: [{ prompt: 'Where s
 // A mod's own tool answers in text: the engine refuses any other result.
 export type Asked = { result?: string; deny?: string }
 
+/** The input with a door on every decision, two-way where a test names none: HAC refuses a call without one. */
+export const withDoors = (input: object): object => {
+  const { decisions } = input as { decisions?: unknown }
+
+  return Array.isArray(decisions) ? { ...input, decisions: decisions.map(d => (d !== null && typeof d === 'object' ? { ...d, door: (d as { door?: string }).door ?? 'two-way' } : d)) } : input
+}
+
 /** Starts a `decide` call as the engine would and lets it reach its wait. */
 export async function ask($: Engine, w: World, input: object = ASK, id = 'tu1'): Promise<{ call: Promise<Asked> }> {
-  const call = $.tool.run({ tool: DECIDE, tool_use_id: id, ...input } as never) as unknown as Promise<Asked>
+  const call = $.tool.run({ tool: DECIDE, tool_use_id: id, ...withDoors(input) } as never) as unknown as Promise<Asked>
   call.catch(() => undefined)
   await w.clock.settle()
 
