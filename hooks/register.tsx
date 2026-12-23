@@ -39,6 +39,7 @@ import {
   markRun,
   readRecord,
   loadSettings,
+  noteFolder,
   projectKey,
   projectName,
   savePatterns,
@@ -342,6 +343,7 @@ export const register: Register = on => {
     })
     await loadSettings($)
     await adoptOwnRecord($).catch(() => undefined)
+    await noteFolder($)
     // What earlier versions kept while finding out how the desktop and the phone behave.
     for (const stale of ['diag', 'diag-open', 'diag-roster', 'diag-phone']) await $.store.delete(stale).catch(() => undefined)
     // A start, or a reload of the mod, ends every wait: no call is left to

@@ -888,6 +888,56 @@ export function standing(list: Entry[]): Entry[] {
   })
 }
 
+const numberOf = (id: string): number => Number(/^e(\d+)$/.exec(id)?.[1] ?? 0)
+
+/** The same answer in two records, whatever its id and the ids it names there. */
+export function isSameEntry(a: Entry, b: Entry): boolean {
+  const bare = ({ id: _, supersededBy: __, decision: { replaces: ___, ...decision }, ...e }: Entry): string => JSON.stringify({ ...e, decision })
+
+  return bare(a) === bare(b)
+}
+
+/**
+ * Two records as one, newest first by time. The entries brought in get new ids
+ * above the ones in use, and the ids they name each other by follow; `ids`
+ * says which became which. One that is there already (`isSame`) is not added
+ * twice. Into an empty record they go as they are.
+ */
+export function mergeRecords(
+  list: Entry[],
+  from: Entry[],
+  isSame: (a: Entry, b: Entry) => boolean = isSameEntry,
+): { list: Entry[]; ids: Map<string, string> } {
+  const ids = new Map<string, string>()
+  if (list.length === 0) return { list: from, ids }
+  const fresh: Entry[] = []
+  const taken = new Set<string>()
+  for (const e of from) {
+    const there = list.find(x => !taken.has(x.id) && isSame(x, e))
+    if (there === undefined) fresh.push(e)
+    else {
+      taken.add(there.id)
+      ids.set(e.id, there.id)
+    }
+  }
+  let top = Math.max(0, ...list.map(e => numberOf(e.id)))
+  for (const e of [...fresh].sort((a, b) => numberOf(a.id) - numberOf(b.id))) ids.set(e.id, `e${++top}`)
+  const brought = fresh.map((e): Entry => {
+    const { replaces, ...decision } = e.decision
+    const replaced = replaces === undefined ? undefined : ids.get(replaces)
+
+    return {
+      ...e,
+      id: ids.get(e.id) ?? e.id,
+      decision: { ...decision, ...(replaced === undefined ? {} : { replaces: replaced }) },
+      // One trimmed off the old record stays missing: its number may be another entry's here.
+      ...(e.supersededBy === undefined ? {} : { supersededBy: ids.get(e.supersededBy) ?? 'gone' }),
+    }
+  })
+
+  return { list: [...brought, ...list].sort((a, b) => b.at - a.at), ids }
+}
+
 /** The entries that count, as they stand now. Give it the whole record. */
 export const current = (list: Entry[]): Entry[] => live(standing(list))
 

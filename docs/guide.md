@@ -58,6 +58,13 @@ A record belongs to a project folder, and the Record tab says which. In a git re
 
 **Clear this project's record**, at the bottom of the Record tab, deletes every decision on record for this project, with its likes and dislikes, after asking. It cannot be undone.
 
+**Other folders' records**, below it, lists the records kept for every other folder, with how many decisions each holds and when the latest was made. A folder that is renamed, moved or deleted leaves its record there: HAC finds a record by the folder's full path, so the renamed folder starts empty.
+
+- **Move here** brings a record into the current project with its likes and dislikes, after asking. If the project has decisions already, the two are put together by date and the ones brought in get new ids. The old record is then gone.
+- **Clear** deletes it, after asking, as **Clear this project's record** does for this one.
+
+When a project has no record and another folder with the same name has one, the Record tab offers to bring it over. HAC never moves a record by itself, as two projects can share a name. A record from HAC 0.3.3 or before shows only the folder's name until that folder is used again; later ones show the full path.
+
 All records together are kept under about 3 MB, as Claude Code gives a mod 4 MB of storage in all. Past that, the oldest decisions are trimmed: removed ones first, then replaced ones, then the rest. Parked decisions and each project's newest 20 are kept.
 
 ## Feedback
