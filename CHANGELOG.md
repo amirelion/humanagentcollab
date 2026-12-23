@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4 - 2026-12-23
 
 - Renaming or moving a project folder no longer leaves its decisions out of reach. The Record tab now lists **Other folders' records**: move one into the current project, or clear it, also when its folder is gone ([#15](https://github.com/amirelion/humanagentcollab/issues/15)).
 - Each record now keeps its folder's full path, so two folders with the same name can be told apart.
