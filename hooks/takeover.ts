@@ -53,6 +53,9 @@ export function fromAsk(input: unknown): Record<string, unknown> | undefined {
   }
 }
 
+// Said for one question of several: when all are dismissed, the call itself is refused.
+const DISMISSED_ONE = 'No answer: the user dismissed this question. Do not ask it again unless they bring it up.'
+
 /**
  * The built-in tool's own result for these answers: each question's text to
  * the label picked (several joined with ", "), or to what the person typed.
@@ -73,19 +76,26 @@ export function toAskResult(
       return q.options[at]?.label ?? String(id)
     }
     out[q.question] =
-      a.by === 'typed' ? String(a.value) : Array.isArray(a.value) ? a.value.map(label).join(', ') : label(a.value)
+      a.by === 'dismissed'
+        ? DISMISSED_ONE
+        : a.by === 'typed'
+          ? String(a.value)
+          : Array.isArray(a.value)
+            ? a.value.map(label).join(', ')
+            : label(a.value)
   })
 
   // A note the person added goes back the way the box's own notes do: by question.
-  // The note box belongs to the whole request, so every question carries it.
-  const note = answers.find(a => a.note !== undefined && a.note !== '')?.note
+  const noted = questions.flatMap((q, i) => {
+    const note = answers[i]?.note
+
+    return note === undefined || note === '' ? [] : [[q.question, { notes: note }] as const]
+  })
 
   return {
     questions: (input as { questions: unknown[] }).questions,
     answers: out,
-    ...(note !== undefined && questions.length > 0
-      ? { annotations: Object.fromEntries(questions.map(q => [q.question, { notes: note }])) }
-      : {}),
+    ...(noted.length > 0 ? { annotations: Object.fromEntries(noted) } : {}),
   }
 }
 

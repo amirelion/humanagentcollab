@@ -168,8 +168,8 @@ test('the decisions tool returns the entries that match, as text with their ids'
 
   const all = await run({})
   expect(all.split('\n')).toHaveLength(2)
-  expect(all).toMatch(/^e2 · parked · Budget/)
-  expect(await run({ query: 'rss' })).toMatch(/^e1 · decided · Archive — Where\?: "Substack" \(user\) · note: "keep RSS"/)
+  expect(all).toMatch(/^e2 · parked · "Budget"/)
+  expect(await run({ query: 'rss' })).toMatch(/^e1 · decided · "Archive" — "Where\?": "Substack" \(user\) · note: "keep RSS"/)
   expect(await run({ status: 'parked' })).not.toContain('e1 ')
   expect(await run({ limit: 1 })).not.toContain('e1 ')
   expect(await run({ query: 'zebra' })).toBe('No decisions on record match.')

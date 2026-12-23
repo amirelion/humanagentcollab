@@ -26,6 +26,7 @@ import {
   matchesQuery,
   NO_PATTERNS,
   normalize,
+  quoted,
   retally,
   reworkText,
   setRemovedIn,
@@ -101,7 +102,7 @@ function statePayload(data: StoreData, mode: 'decide' | 'panel', initialTab?: st
 }
 
 const server = new Server(
-  { name: 'hac', version: '1.1.0' },
+  { name: 'hac', version: '1.1.1' },
   { capabilities: { tools: {}, resources: {} } },
 )
 
@@ -324,7 +325,7 @@ function runTool(name: string, args: Record<string, unknown>): CallToolResult {
       content: [
         {
           type: 'text',
-          text: `Visual decision panel "${parsed.request.title}" rendered for the user (${count} decision${count === 1 ? '' : 's'}, project: ${parsed.request.project}). Stop here and wait for the user's click — their choice will arrive as the next message.`,
+          text: `Visual decision panel ${quoted(parsed.request.title)} rendered for the user (${count} decision${count === 1 ? '' : 's'}, project: ${parsed.request.project}). Stop here and wait for the user's click — their choice will arrive as the next message.`,
         },
       ],
       structuredContent: statePayload(data, 'decide', 'decide', parsed.request),
@@ -358,7 +359,7 @@ function runTool(name: string, args: Record<string, unknown>): CallToolResult {
           down++
           for (const r of e.feedback.reasons ?? []) reasons[r] = (reasons[r] ?? 0) + 1
           if (lastDislikes.length < 10) {
-            lastDislikes.push(`${e.id} "${e.decision.prompt}": ${(e.feedback.reasons ?? ['unspecified']).join(', ')}`)
+            lastDislikes.push(`${e.id} ${quoted(e.decision.prompt)}: ${(e.feedback.reasons ?? ['unspecified']).join(', ')}`)
           }
         }
       }
@@ -450,7 +451,7 @@ function runTool(name: string, args: Record<string, unknown>): CallToolResult {
       d => isGuarded(d) && answers.some(a => a.id === d.id && (a.by === 'agent' || a.by === 'parked')),
     )
     if (handedBack) {
-      return { isError: true, content: [{ type: 'text', text: `Only the user can settle "${handedBack.prompt}": it is hard to undo, or the pick is risky.` }] }
+      return { isError: true, content: [{ type: 'text', text: `Only the user can settle ${quoted(handedBack.prompt)}: it is hard to undo, or the pick is risky.` }] }
     }
     const now = Date.now()
     reqObj.answeredAt = now
@@ -461,7 +462,7 @@ function runTool(name: string, args: Record<string, unknown>): CallToolResult {
     if (data.pending?.reqId === reqId) data.pending = reqObj
     store.write(data)
     const projPrefix = reqObj.project && reqObj.project !== 'default' ? ` [${reqObj.project}]` : ''
-    const summaryText = `HAC decision (${reqObj.title}${projPrefix}):\n${summarize(reqObj, answers)}`
+    const summaryText = `HAC decision (${quoted(reqObj.title)}${projPrefix}):\n${summarize(reqObj, answers)}`
     const createdIds = data.entries.slice(0, answers.length).map(e => ({ decisionId: e.decision.id, entryId: e.id }))
     return {
       content: [{ type: 'text', text: summaryText }],

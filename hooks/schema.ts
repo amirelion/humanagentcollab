@@ -33,7 +33,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
       maxItems: 12,
       items: {
         type: 'object',
-        required: ['prompt'],
+        required: ['prompt', 'door'],
         properties: {
           id: { type: 'string' },
           kind: {
@@ -45,7 +45,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           door: {
             type: 'string',
             enum: ['one-way', 'two-way'],
-            description: 'one-way: hard to undo, so only the person can settle it. two-way (default): easy to change later.',
+            description: 'Always say which. one-way: hard to undo, so only the person can settle it. two-way: easy to change later. When in doubt, one-way.',
           },
           recommendation: {
             type: 'object',

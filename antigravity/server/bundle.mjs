@@ -15690,6 +15690,16 @@ class StdioServerTransport {
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+// server/guard.ts
+function isRiskyValue(d, value) {
+  const ids = Array.isArray(value) ? value : [value];
+  return (d.options ?? []).some((o) => ids.includes(o.id) && (o.risky === true || (o.meters?.risk ?? 0) >= 4));
+}
+function isGuarded(d) {
+  return d.door === "one-way" || isRiskyValue(d, d.recommendation?.value) || isRiskyValue(d, d.default);
+}
+var byText = (a) => a.asShown === true ? `${a.by}, accepted as shown` : a.by;
+
 // server/icons.ts
 var ICONS = {
   archive: '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
@@ -16285,11 +16295,14 @@ function parseDecision(raw, index, taken) {
   if (kind === undefined) {
     return `.kind ${asked === undefined ? "is missing" : `"${asked}" is unknown`}; use one of: ${Object.keys(SHAPES).join(", ")}`;
   }
+  if (raw.door !== "one-way" && raw.door !== "two-way") {
+    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later';
+  }
   const d = {
     id: freshId(raw.id, "d", index, taken),
     kind,
     prompt,
-    door: raw.door === "one-way" ? "one-way" : "two-way"
+    door: raw.door
   };
   const detail = text(raw.detail, 2000);
   const replaces = text(raw.replaces, 40);
@@ -16418,53 +16431,54 @@ function quoted(str, max = 300) {
   const flat = str.replace(/\s+/g, " ").trim();
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat);
 }
-function valueText(d, v) {
+function valueText(d, v, name = quoted) {
   if (v === undefined || v === null)
     return "nothing";
+  const unit = (d.unit ?? "").replace(/\s+/g, " ");
   switch (shapeOf(d)) {
     case "options": {
-      const name = (id) => quoted(d.options?.find((o) => o.id === id)?.label ?? String(id));
-      return Array.isArray(v) ? v.map(name).join(", ") || "nothing" : name(v);
+      const option = (id) => quoted(d.options?.find((o) => o.id === id)?.label ?? String(id));
+      return Array.isArray(v) ? v.map(option).join(", ") || "nothing" : option(v);
     }
     case "items": {
       if (!isObject2(v))
         return quoted(String(v));
-      return (d.items ?? []).map((i) => `${i.label}: ${v[i.id] === true ? "yes" : "no"}`).join("; ");
+      return (d.items ?? []).map((i) => `${name(i.label)}: ${v[i.id] === true ? "yes" : "no"}`).join("; ");
     }
     case "order": {
       if (!Array.isArray(v))
         return quoted(String(v));
-      return v.map((id, idx) => `#${idx + 1} ${d.items?.find((i) => i.id === id)?.label ?? String(id)}`).join(" → ");
+      return v.map((id, idx) => `#${idx + 1} ${name(d.items?.find((i) => i.id === id)?.label ?? String(id))}`).join(" → ");
     }
     case "allocation": {
       if (!isObject2(v))
         return quoted(String(v));
-      const unit = d.unit ?? "%";
-      return (d.items ?? []).map((i) => `${i.label}: ${v[i.id] ?? 0}${unit}`).join("; ");
+      return (d.items ?? []).map((i) => `${name(i.label)}: ${v[i.id] ?? 0}${unit || "%"}`).join("; ");
     }
     case "range": {
       if (typeof v !== "number")
         return quoted(String(v));
-      const ends = d.minLabel !== undefined || d.maxLabel !== undefined ? ` (from ${d.min} ${d.minLabel ?? ""} to ${d.max} ${d.maxLabel ?? ""})`.replace(/ +\)/, ")").replace(/ {2,}/g, " ") : ` (range ${d.min} to ${d.max})`;
-      return `${v}${d.unit ?? ""}${ends}`;
+      const ends = d.minLabel !== undefined || d.maxLabel !== undefined ? ` (from ${[d.min, d.minLabel && name(d.minLabel), "to", d.max, d.maxLabel && name(d.maxLabel)].filter((part) => part !== undefined).join(" ")})` : ` (range ${d.min} to ${d.max})`;
+      return `${v}${unit}${ends}`;
     }
     case "point": {
       if (!isObject2(v))
         return quoted(String(v));
-      return `${d.xLabel ?? "x"} ${String(v.x)}, ${d.yLabel ?? "y"} ${String(v.y)} (each ${d.min} to ${d.max})`;
+      return `${name(d.xLabel ?? "x")} ${String(v.x)}, ${name(d.yLabel ?? "y")} ${String(v.y)} (each ${d.min} to ${d.max})`;
     }
   }
 }
+var whole = (text2) => quoted(text2, Infinity);
 function summarize(request, answers) {
   return request.decisions.flatMap((d) => {
     const a = answers.find((x) => x.id === d.id);
     if (!a)
       return [];
     const value = valueText(d, a.value);
-    const said = a.by === "dismissed" ? "dismissed without an answer" : a.by === "typed" ? `typed my own answer: ${quoted(String(a.value))} (typed)` : a.by === "parked" ? `parked for later; go on with the default ${value} and treat it as provisional (parked)` : a.by === "agent" ? `pressed "Decide for me", so your pick stands: ${value} (agent)` : `chose ${value} (user)`;
-    const note = a.note && a.note.trim() !== "" ? ` Note: ${a.note.trim()}` : "";
-    const assumption = a.assumption && a.assumption.trim() !== "" ? ` Assumption/Revisit trigger: ${a.assumption.trim()}` : "";
-    return [`- **${d.prompt}**: ${said}.${note}${assumption}`];
+    const said = a.by === "dismissed" ? "dismissed without an answer" : a.by === "typed" ? `typed my own answer: ${whole(String(a.value))} (typed)` : a.by === "parked" ? `parked for later; go on with the default ${value} and treat it as provisional (parked)` : a.by === "agent" ? `pressed "Decide for me", so your pick stands: ${value} (agent)` : a.asShown === true ? `accepted ${value} as it was shown, without setting it (user)` : `chose ${value} (user)`;
+    const note = a.note && a.note.trim() !== "" ? ` Note: ${whole(a.note)}` : "";
+    const assumption = a.assumption && a.assumption.trim() !== "" ? ` Assumption/Revisit trigger: ${whole(a.assumption)}` : "";
+    return [`- ${quoted(d.prompt)}: ${said}.${note}${assumption}`];
   }).join(`
 `);
 }
@@ -16484,7 +16498,7 @@ function tally(p, request, answers) {
   const out = { ...p, sliders: { ...p.sliders } };
   for (const d of request.decisions) {
     const a = answers.find((x) => x.id === d.id);
-    if (!a || a.by !== "user" && a.by !== "agent")
+    if (!a || a.asShown === true || a.by !== "user" && a.by !== "agent")
       continue;
     if (shapeOf(d) === "options" && d.multi !== true) {
       out.asked++;
@@ -16578,11 +16592,12 @@ function addEntries(list, request, answers, now) {
       decision: d,
       value: a.value,
       by: a.by,
+      ...a.asShown === true ? { asShown: true } : {},
       ...a.note && a.note.trim() !== "" ? { note: a.note.trim() } : {},
       ...a.assumption && a.assumption.trim() !== "" ? { assumption: a.assumption.trim() } : {},
       status: statusOf(a.by),
       history: [],
-      ...a.by === "user" || a.by === "agent" ? { tallied: { value: a.value, by: a.by } } : {}
+      ...a.asShown !== true && (a.by === "user" || a.by === "agent") ? { tallied: { value: a.value, by: a.by } } : {}
     };
     out = [
       made,
@@ -16592,13 +16607,18 @@ function addEntries(list, request, answers, now) {
   return trimEntries(out).map((e, i) => i < FULL_ENTRIES ? e : slim(e));
 }
 function changeEntry(list, id, value, by, now) {
-  return list.map((e) => e.id !== id ? e : {
-    ...e,
-    value,
-    by,
-    at: now,
-    status: "decided",
-    history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20)
+  return list.map((e) => {
+    if (e.id !== id)
+      return e;
+    const { asShown, ...rest } = e;
+    return {
+      ...rest,
+      value,
+      by,
+      at: now,
+      status: "decided",
+      history: [{ at: e.at, value: e.value, by: e.by, ...asShown === true ? { asShown } : {} }, ...e.history].slice(0, 20)
+    };
   });
 }
 function setRemovedIn(list, id, isRemoved) {
@@ -16654,7 +16674,7 @@ function untally(p, e) {
 }
 function entryLine(e) {
   const proj = e.project && e.project !== "default" ? `[${e.project}] ` : "";
-  return `${e.id} · ${proj}${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` + (e.note ? ` · note: ${quoted(e.note)}` : "") + (e.assumption ? ` · assumption: ${quoted(e.assumption)}` : "");
+  return `${e.id} · ${proj}${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${valueText(e.decision, e.value)} (${byText(e)})` + (e.note ? ` · note: ${quoted(e.note)}` : "") + (e.assumption ? ` · assumption: ${quoted(e.assumption)}` : "");
 }
 function matchesQuery(e, query) {
   const hay = [e.project || "default", e.title, e.decision.prompt, valueText(e.decision, e.value), e.note ?? "", e.assumption ?? "", e.id].join(" ").toLowerCase();
@@ -16677,23 +16697,24 @@ function exportDecisionLogMarkdown(entries, scopeLabel = "All projects") {
     "| ID | Date | Project | Decision | Choice | By | Door | Status |",
     "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
   ];
+  const asIs = (label) => label;
   const cleanCell = (s) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
   for (const e of live) {
     const d = new Date(e.at).toISOString().slice(0, 10);
-    lines.push(`| ${e.id} | ${d} | ${cleanCell(e.project || "default")} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value))} | ${e.by} | ${e.decision.door} | ${e.status} |`);
+    lines.push(`| ${e.id} | ${d} | ${cleanCell(e.project || "default")} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value, asIs))} | ${byText(e)} | ${e.decision.door} | ${e.status} |`);
   }
   const withNotes = live.filter((e) => e.note || e.assumption || e.history.length > 0);
   if (withNotes.length > 0) {
     lines.push("", "## Notes, Assumptions & Revisions", "");
     for (const e of withNotes) {
       lines.push(`### ${e.id} — ${e.title}: ${e.decision.prompt}`);
-      lines.push(`- **Current choice:** ${valueText(e.decision, e.value)} (${e.by})`);
+      lines.push(`- **Current choice:** ${valueText(e.decision, e.value, asIs)} (${byText(e)})`);
       if (e.note)
         lines.push(`- **Note:** ${e.note}`);
       if (e.assumption)
         lines.push(`- **Assumption / Revisit trigger:** ${e.assumption}`);
       if (e.history.length > 0) {
-        const prev = e.history.map((h) => `${valueText(e.decision, h.value)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(" ← ");
+        const prev = e.history.map((h) => `${valueText(e.decision, h.value, asIs)} (${byText(h)}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(" ← ");
         lines.push(`- **Previous:** ${prev}`);
       }
       lines.push("");
@@ -16895,7 +16916,7 @@ var DECIDE_SCHEMA = {
       maxItems: 12,
       items: {
         type: "object",
-        required: ["prompt"],
+        required: ["prompt", "door"],
         properties: {
           id: { type: "string" },
           kind: {
@@ -16908,7 +16929,7 @@ var DECIDE_SCHEMA = {
           door: {
             type: "string",
             enum: ["one-way", "two-way"],
-            description: "one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way (default): easy to change later."
+            description: "Always say which. one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way: easy to change later. When in doubt, one-way."
           },
           recommendation: {
             type: "object",
@@ -16984,15 +17005,6 @@ var SETTINGS_SCHEMA = {
   }
 };
 
-// server/guard.ts
-function isRiskyValue(d, value) {
-  const ids = Array.isArray(value) ? value : [value];
-  return (d.options ?? []).some((o) => ids.includes(o.id) && (o.risky === true || (o.meters?.risk ?? 0) >= 4));
-}
-function isGuarded(d) {
-  return d.door === "one-way" || isRiskyValue(d, d.recommendation?.value) || isRiskyValue(d, d.default);
-}
-
 // server/index.ts
 var __dirname2 = path2.dirname(fileURLToPath(import.meta.url));
 var APP_URI = "ui://hac/app.html";
@@ -17051,7 +17063,7 @@ function statePayload(data, mode, initialTab, request) {
     patterns: data.patterns
   };
 }
-var server = new Server({ name: "hac", version: "1.1.0" }, { capabilities: { tools: {}, resources: {} } });
+var server = new Server({ name: "hac", version: "1.1.1" }, { capabilities: { tools: {}, resources: {} } });
 server.setRequestHandler(ListResourcesRequestSchema, async () => ({
   resources: [
     {
@@ -17262,7 +17274,7 @@ function runTool(name, args) {
       content: [
         {
           type: "text",
-          text: `Visual decision panel "${parsed.request.title}" rendered for the user (${count} decision${count === 1 ? "" : "s"}, project: ${parsed.request.project}). Stop here and wait for the user's click — their choice will arrive as the next message.`
+          text: `Visual decision panel ${quoted(parsed.request.title)} rendered for the user (${count} decision${count === 1 ? "" : "s"}, project: ${parsed.request.project}). Stop here and wait for the user's click — their choice will arrive as the next message.`
         }
       ],
       structuredContent: statePayload(data, "decide", "decide", parsed.request)
@@ -17297,7 +17309,7 @@ function runTool(name, args) {
           for (const r of e.feedback.reasons ?? [])
             reasons[r] = (reasons[r] ?? 0) + 1;
           if (lastDislikes.length < 10) {
-            lastDislikes.push(`${e.id} "${e.decision.prompt}": ${(e.feedback.reasons ?? ["unspecified"]).join(", ")}`);
+            lastDislikes.push(`${e.id} ${quoted(e.decision.prompt)}: ${(e.feedback.reasons ?? ["unspecified"]).join(", ")}`);
           }
         }
       }
@@ -17389,7 +17401,7 @@ ${body}` }] };
     const answers = args.answers ?? [];
     const handedBack = reqObj.decisions.find((d) => isGuarded(d) && answers.some((a) => a.id === d.id && (a.by === "agent" || a.by === "parked")));
     if (handedBack) {
-      return { isError: true, content: [{ type: "text", text: `Only the user can settle "${handedBack.prompt}": it is hard to undo, or the pick is risky.` }] };
+      return { isError: true, content: [{ type: "text", text: `Only the user can settle ${quoted(handedBack.prompt)}: it is hard to undo, or the pick is risky.` }] };
     }
     const now = Date.now();
     reqObj.answeredAt = now;
@@ -17401,7 +17413,7 @@ ${body}` }] };
       data.pending = reqObj;
     store.write(data);
     const projPrefix = reqObj.project && reqObj.project !== "default" ? ` [${reqObj.project}]` : "";
-    const summaryText = `HAC decision (${reqObj.title}${projPrefix}):
+    const summaryText = `HAC decision (${quoted(reqObj.title)}${projPrefix}):
 ${summarize(reqObj, answers)}`;
     const createdIds = data.entries.slice(0, answers.length).map((e) => ({ decisionId: e.decision.id, entryId: e.id }));
     return {

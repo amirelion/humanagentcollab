@@ -1,7 +1,7 @@
 import type { Entry, Patterns, Settings } from '../types'
 import type { Control } from './controls/types'
 import { DECIDE, DECISIONS, LOOK } from './atoms'
-import { quoted, valueText } from './model'
+import { byText, claudeText, quoted } from './model'
 
 const TONES = [
   'plain and to the point: no jokes, no flourishes',
@@ -30,7 +30,7 @@ export function section(settings: Settings, controls: readonly Control[]): strin
     '',
     `The user installed HAC to answer decisions visually. Whenever you would ask them to choose between options, put things in order, split a budget, or set how much of something, after research or thinking, call \`${DECIDE}\` instead of listing options in text or calling AskUserQuestion. Open questions with nothing to pick from stay as plain text.`,
     '',
-    'Give each decision a short `prompt`, and say what it costs to get wrong with `door`: "one-way" when it is hard to undo (the user must then choose it themself), "two-way" otherwise. Add your `recommendation` (the value you would pick, a `confidence` from 0 to 100, a `reason` of one line) and, for a two-way door, a `default` you will go on with if the user parks it. Group decisions that belong together into one call; put the ones that depend on an earlier answer in a later call.',
+    'Give each decision a short `prompt`, and always say what it costs to get wrong with `door`: "one-way" when it is hard to undo (the user must then choose it themself), "two-way" when it is easy to change later; when in doubt, "one-way". Add your `recommendation` (the value you would pick, a `confidence` from 0 to 100, a `reason` of one line) and, for a two-way door, a `default` you will go on with if the user parks it. Group decisions that belong together into one call; put the ones that depend on an earlier answer in a later call.',
     '',
     'For each option: `icon` (a name from the list in the tool\'s input, never an emoji), `label` (at most 4 words), `summary` (at most 10 words), `detail` (the full reasoning, a few sentences), `meters` (`effort`, `cost`, `risk`, each 1 to 5, only the ones that differ between options) and `risky: true` for the dangerous one. Never leave the risky option out or soften it.',
     '',
@@ -42,7 +42,7 @@ export function section(settings: Settings, controls: readonly Control[]): strin
     '',
     `When the user describes a look they want for HAC (colors, a mood, a brand), call \`${LOOK}\` to save it as a look of theirs; they fine-tune it under Looks in the HAC panel.`,
     '',
-    'The result says who decided each one: the user, you (they pressed "Decide for me"), parked (go on with the default and treat it as provisional), typed (their own words), or dismissed (do not ask again unless they raise it).',
+    'The result says who decided each one: the user ("accepted as shown" means they kept the value the control started on, so do not read a preference into it), you (they pressed "Decide for me"), parked (go on with the default and treat it as provisional), typed (their own words), or dismissed (do not ask again unless they raise it).',
     '',
     `When \`${DECIDE}\` answers "On the phone" or "Screen away", its controls could not be drawn where the user is: call AskUserQuestion at once with exactly the questions on its last line, and nothing else first. The answer is recorded for you.`,
     '',
@@ -72,7 +72,7 @@ export function notes(
       `${total} decision${total === 1 ? '' : 's'} on record for this project (\`${DECISIONS}\` reads them all). Do not ask again what is already decided; to reopen one, pass its id as \`replaces\`. Latest:`,
       ...recent.slice(0, 10).map(
         e =>
-          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : valueText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${e.by}` : ''})`,
+          `- ${e.id} ${quoted(e.decision.prompt)}: ${e.status === 'dismissed' ? 'dismissed' : claudeText(e.decision, e.value)} (${e.status}${e.status === 'decided' ? `, by ${byText(e)}` : ''})`,
       ),
     )
   }

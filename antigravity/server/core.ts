@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { byText } from './guard'
 import { ICON_NAMES } from './icons'
 
 export type Json = string | number | boolean | null | Json[] | { [k: string]: Json }
@@ -69,6 +70,8 @@ export interface Answer {
   id: string
   value: Json
   by: By
+  /** The user accepted the value the control started on, without setting anything. */
+  asShown?: true
   note?: string
   assumption?: string
 }
@@ -77,6 +80,7 @@ export interface EntryHistory {
   at: number
   value: Json
   by: By
+  asShown?: true
 }
 
 export interface EntryFeedback {
@@ -93,6 +97,7 @@ export interface Entry {
   decision: Decision
   value: Json
   by: By
+  asShown?: true
   note?: string
   assumption?: string
   status: 'decided' | 'parked' | 'dismissed' | 'superseded' | 'removed'
@@ -430,11 +435,16 @@ function parseDecision(raw: unknown, index: number, taken: Set<string>): Decisio
     return `.kind ${asked === undefined ? 'is missing' : `"${asked}" is unknown`}; use one of: ${Object.keys(SHAPES).join(', ')}`
   }
 
+  // Guessing "two-way" for a door left out would drop the guard with nobody told.
+  if (raw.door !== 'one-way' && raw.door !== 'two-way') {
+    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later'
+  }
+
   const d: Decision = {
     id: freshId(raw.id, 'd', index, taken),
     kind,
     prompt,
-    door: raw.door === 'one-way' ? 'one-way' : 'two-way',
+    door: raw.door,
   }
   const detail = text(raw.detail, 2000)
   const replaces = text(raw.replaces, 40)
@@ -550,44 +560,49 @@ export function quoted(str: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
-export function valueText(d: Decision, v: Json | undefined): string {
+/** A value in words for the agent; every label is in quotes unless `name` says otherwise. */
+export function valueText(d: Decision, v: Json | undefined, name: (label: string) => string = quoted): string {
   if (v === undefined || v === null) return 'nothing'
+  // Too short to quote, but a line break in it would still start a new line.
+  const unit = (d.unit ?? '').replace(/\s+/g, ' ')
   switch (shapeOf(d)) {
     case 'options': {
-      const name = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
-      return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
+      const option = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
+      return Array.isArray(v) ? v.map(option).join(', ') || 'nothing' : option(v)
     }
     case 'items': {
       if (!isObject(v)) return quoted(String(v))
-      return (d.items ?? []).map(i => `${i.label}: ${v[i.id] === true ? 'yes' : 'no'}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${v[i.id] === true ? 'yes' : 'no'}`).join('; ')
     }
     case 'order': {
       if (!Array.isArray(v)) return quoted(String(v))
       return v
-        .map((id, idx) => `#${idx + 1} ${d.items?.find(i => i.id === id)?.label ?? String(id)}`)
+        .map((id, idx) => `#${idx + 1} ${name(d.items?.find(i => i.id === id)?.label ?? String(id))}`)
         .join(' → ')
     }
     case 'allocation': {
       if (!isObject(v)) return quoted(String(v))
-      const unit = d.unit ?? '%'
       return (d.items ?? [])
-        .map(i => `${i.label}: ${v[i.id] ?? 0}${unit}`)
+        .map(i => `${name(i.label)}: ${v[i.id] ?? 0}${unit || '%'}`)
         .join('; ')
     }
     case 'range': {
       if (typeof v !== 'number') return quoted(String(v))
       const ends =
         d.minLabel !== undefined || d.maxLabel !== undefined
-          ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
+          ? ` (from ${[d.min, d.minLabel && name(d.minLabel), 'to', d.max, d.maxLabel && name(d.maxLabel)].filter(part => part !== undefined).join(' ')})`
           : ` (range ${d.min} to ${d.max})`
-      return `${v}${d.unit ?? ''}${ends}`
+      return `${v}${unit}${ends}`
     }
     case 'point': {
       if (!isObject(v)) return quoted(String(v))
-      return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
+      return `${name(d.xLabel ?? 'x')} ${String(v.x)}, ${name(d.yLabel ?? 'y')} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
   }
 }
+
+// What the user just wrote goes to the agent whole: only the record's lines are cut.
+const whole = (text: string): string => quoted(text, Infinity)
 
 export function summarize(request: Request, answers: Answer[]): string {
   return request.decisions
@@ -599,15 +614,17 @@ export function summarize(request: Request, answers: Answer[]): string {
         a.by === 'dismissed'
           ? 'dismissed without an answer'
           : a.by === 'typed'
-            ? `typed my own answer: ${quoted(String(a.value))} (typed)`
+            ? `typed my own answer: ${whole(String(a.value))} (typed)`
             : a.by === 'parked'
               ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
               : a.by === 'agent'
                 ? `pressed "Decide for me", so your pick stands: ${value} (agent)`
-                : `chose ${value} (user)`
-      const note = a.note && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
-      const assumption = a.assumption && a.assumption.trim() !== '' ? ` Assumption/Revisit trigger: ${a.assumption.trim()}` : ''
-      return [`- **${d.prompt}**: ${said}.${note}${assumption}`]
+                : a.asShown === true
+                  ? `accepted ${value} as it was shown, without setting it (user)`
+                  : `chose ${value} (user)`
+      const note = a.note && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
+      const assumption = a.assumption && a.assumption.trim() !== '' ? ` Assumption/Revisit trigger: ${whole(a.assumption)}` : ''
+      return [`- ${quoted(d.prompt)}: ${said}.${note}${assumption}`]
     })
     .join('\n')
 }
@@ -632,7 +649,7 @@ export function tally(p: Patterns, request: Request, answers: Answer[]): Pattern
   const out: Patterns = { ...p, sliders: { ...p.sliders } }
   for (const d of request.decisions) {
     const a = answers.find(x => x.id === d.id)
-    if (!a || (a.by !== 'user' && a.by !== 'agent')) continue
+    if (!a || a.asShown === true || (a.by !== 'user' && a.by !== 'agent')) continue
     if (shapeOf(d) === 'options' && d.multi !== true) {
       out.asked++
       if (d.recommendation !== undefined) {
@@ -735,11 +752,12 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
       decision: d,
       value: a.value,
       by: a.by,
+      ...(a.asShown === true ? { asShown: true as const } : {}),
       ...(a.note && a.note.trim() !== '' ? { note: a.note.trim() } : {}),
       ...(a.assumption && a.assumption.trim() !== '' ? { assumption: a.assumption.trim() } : {}),
       status: statusOf(a.by),
       history: [],
-      ...(a.by === 'user' || a.by === 'agent' ? { tallied: { value: a.value, by: a.by } } : {}),
+      ...(a.asShown !== true && (a.by === 'user' || a.by === 'agent') ? { tallied: { value: a.value, by: a.by } } : {}),
     }
     out = [
       made,
@@ -756,18 +774,18 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
 }
 
 export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
-  return list.map(e =>
-    e.id !== id
-      ? e
-      : {
-          ...e,
-          value,
-          by,
-          at: now,
-          status: 'decided' as const,
-          history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20),
-        },
-  )
+  return list.map(e => {
+    if (e.id !== id) return e
+    const { asShown, ...rest } = e
+    return {
+      ...rest,
+      value,
+      by,
+      at: now,
+      status: 'decided' as const,
+      history: [{ at: e.at, value: e.value, by: e.by, ...(asShown === true ? { asShown } : {}) }, ...e.history].slice(0, 20),
+    }
+  })
 }
 
 export function setRemovedIn(list: Entry[], id: string, isRemoved: boolean): { list: Entry[]; moved?: Entry } {
@@ -820,7 +838,7 @@ export function untally(p: Patterns, e: Entry): Patterns {
 export function entryLine(e: Entry): string {
   const proj = e.project && e.project !== 'default' ? `[${e.project}] ` : ''
   return (
-    `${e.id} · ${proj}${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${proj}${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${valueText(e.decision, e.value)} (${byText(e)})` +
     (e.note ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
@@ -851,11 +869,13 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
     '| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |',
   ]
 
+  // The log is a document to share, so its labels stay as written.
+  const asIs = (label: string): string => label
   const cleanCell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ')
   for (const e of live) {
     const d = new Date(e.at).toISOString().slice(0, 10)
     lines.push(
-      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value))} | ${e.by} | ${e.decision.door} | ${e.status} |`,
+      `| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(valueText(e.decision, e.value, asIs))} | ${byText(e)} | ${e.decision.door} | ${e.status} |`,
     )
   }
 
@@ -864,11 +884,11 @@ export function exportDecisionLogMarkdown(entries: Entry[], scopeLabel = 'All pr
     lines.push('', '## Notes, Assumptions & Revisions', '')
     for (const e of withNotes) {
       lines.push(`### ${e.id} — ${e.title}: ${e.decision.prompt}`)
-      lines.push(`- **Current choice:** ${valueText(e.decision, e.value)} (${e.by})`)
+      lines.push(`- **Current choice:** ${valueText(e.decision, e.value, asIs)} (${byText(e)})`)
       if (e.note) lines.push(`- **Note:** ${e.note}`)
       if (e.assumption) lines.push(`- **Assumption / Revisit trigger:** ${e.assumption}`)
       if (e.history.length > 0) {
-        const prev = e.history.map(h => `${valueText(e.decision, h.value)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
+        const prev = e.history.map(h => `${valueText(e.decision, h.value, asIs)} (${byText(h)}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
         lines.push(`- **Previous:** ${prev}`)
       }
       lines.push('')
@@ -1077,7 +1097,7 @@ export const DECIDE_SCHEMA = {
       maxItems: 12,
       items: {
         type: 'object',
-        required: ['prompt'],
+        required: ['prompt', 'door'],
         properties: {
           id: { type: 'string' },
           kind: {
@@ -1090,7 +1110,7 @@ export const DECIDE_SCHEMA = {
           door: {
             type: 'string',
             enum: ['one-way', 'two-way'],
-            description: 'one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way (default): easy to change later.',
+            description: 'Always say which. one-way: hard to undo (user must choose deliberately, no Decide-for-me/Park). two-way: easy to change later. When in doubt, one-way.',
           },
           recommendation: {
             type: 'object',

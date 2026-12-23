@@ -22,6 +22,7 @@ export type Decision = {
   kind: string
   prompt: string
   detail?: string
+  /** How hard it is to undo; left out only for a question from Claude's built-in box, which does not say. */
   door?: Door
   recommendation?: { value: Json; confidence: number; reason?: string }
   default?: Json
@@ -54,6 +55,11 @@ export type Answer = {
   id: string
   value: Json
   by: By
+  /**
+   * The person pressed Choose without setting anything: they accepted the value
+   * the control started on. Left out where they set it themself.
+   */
+  asShown?: true
   note?: string
   /** What the person is betting on, for a choice that is hard to undo or risky. */
   assumption?: string
@@ -61,10 +67,12 @@ export type Answer = {
 export type Pending = {
   request: Request
   draft: { [id: string]: Json }
+  /** The notes for Claude, by decision. */
   notes: { [id: string]: string }
   /** What the person is betting on, by decision. */
   assumptions: { [id: string]: string }
   open: string[]
+  /** What the person typed instead of using the control, by decision, where several are asked together. */
   other: { [id: string]: string }
   /** The decisions the person has set something on. */
   touched: string[]
@@ -78,6 +86,8 @@ export type Entry = {
   decision: Decision
   value: Json
   by: By
+  /** As on the answer: accepted as shown, not set by the person. Older entries never have it. */
+  asShown?: true
   note?: string
   /** What the person was betting on when they chose. */
   assumption?: string
@@ -88,7 +98,7 @@ export type Entry = {
   wasStatus?: 'decided' | 'parked' | 'dismissed' | 'superseded'
   /** What the answer taught the person's habits when it was given, to take back out exactly. */
   tallied?: { value: Json; by: By }
-  history: { at: number; value: Json; by: By }[]
+  history: { at: number; value: Json; by: By; asShown?: true }[]
   vote?: { up: boolean; reasons: string[] }
 }
 /** One like or dislike of how a question was asked, with what was shown and the settings at the time. */

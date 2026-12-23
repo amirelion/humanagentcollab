@@ -5,7 +5,7 @@ import type { Entry, Feedback } from '../types'
 import { DEFAULTS, SETTINGS_SHAPE } from './atoms'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
-import { valueText } from './model'
+import { quoted, valueText } from './model'
 import { changeRecord, projectKey, readRecord } from './store'
 
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
@@ -54,7 +54,7 @@ export function feedbackSummary(list: Feedback[]): string {
       .slice(0, 10)
       .map(
         f =>
-          `- ${f.title} — ${f.prompt} (${f.kind}, text ${f.settings.text}, tone ${f.settings.tone}): ${f.reasons.join(', ') || 'no reason given'}`,
+          `- ${quoted(f.title)} — ${quoted(f.prompt)} (${f.kind}, text ${f.settings.text}, tone ${f.settings.tone}): ${f.reasons.join(', ') || 'no reason given'}`,
       ),
   ].join('\n')
 }

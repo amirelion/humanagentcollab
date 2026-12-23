@@ -3,7 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps/app-with-deps'
-import { isGuarded } from '../../server/guard'
+import { byText, isGuarded } from '../../server/guard'
 import { ICONS, iconFor } from '../../server/icons'
 import type {
   Answer,
@@ -36,7 +36,7 @@ interface AppState {
   createdIds?: { decisionId: string; entryId: string }[]
 }
 
-const app = new App({ name: 'HumanAgentCollab', version: '1.1.0' }, {})
+const app = new App({ name: 'HumanAgentCollab', version: '1.1.1' }, {})
 
 let state: AppState | null = null
 let pinnedMode: 'decide' | 'panel' = 'panel'
@@ -46,6 +46,8 @@ let loadingTitle: string | null = null
 
 let draftValues: Record<string, Json | undefined> = {}
 let draftBy: Record<string, By> = {}
+// The decisions the user has set something on: Choose on any other accepts it as shown.
+let moved = new Set<string>()
 let draftNotes: Record<string, string> = {}
 let draftAssumptions: Record<string, string> = {}
 let showNoteBox: Record<string, boolean> = {}
@@ -145,9 +147,15 @@ function defaultAllocation(d: Decision): Record<string, number> {
   return out
 }
 
+function setByUser(did: string): void {
+  draftBy[did] = 'user'
+  moved.add(did)
+}
+
 function initDraftForRequest(req: Request | null): void {
   draftValues = {}
   draftBy = {}
+  moved = new Set()
   draftNotes = {}
   draftAssumptions = {}
   showNoteBox = {}
@@ -739,18 +747,18 @@ function buildMarkdownExport(entries: Entry[]): string {
   ]
   for (const e of live) {
     const d = new Date(e.at).toISOString().slice(0, 10)
-    lines.push(`| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(formatVal(e.decision, e.value))} | ${e.by} | ${e.decision.door} | ${e.status} |`)
+    lines.push(`| ${e.id} | ${d} | ${cleanCell(e.project || 'default')} | ${cleanCell(e.decision.prompt)} | ${cleanCell(formatVal(e.decision, e.value))} | ${byText(e)} | ${e.decision.door} | ${e.status} |`)
   }
   const detailed = live.filter(e => e.note || e.assumption || (e.history && e.history.length > 0))
   if (detailed.length > 0) {
     lines.push('', '## Notes, Assumptions & Revisions', '')
     for (const e of detailed) {
       lines.push(`### ${e.id} — ${e.title}: ${e.decision.prompt}`)
-      lines.push(`- **Current choice:** ${formatVal(e.decision, e.value)} (${e.by})`)
+      lines.push(`- **Current choice:** ${formatVal(e.decision, e.value)} (${byText(e)})`)
       if (e.note) lines.push(`- **Note:** ${e.note}`)
       if (e.assumption) lines.push(`- **Assumption / Revisit trigger:** ${e.assumption}`)
       if (e.history && e.history.length > 0) {
-        const prev = e.history.map(h => `${formatVal(e.decision, h.value)} (${h.by}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
+        const prev = e.history.map(h => `${formatVal(e.decision, h.value)} (${byText(h)}, ${new Date(h.at).toISOString().slice(0, 10)})`).join(' ← ')
         lines.push(`- **Previous:** ${prev}`)
       }
       lines.push('')
@@ -782,7 +790,7 @@ function renderRecordTab(look: Look): string {
         : ''
       const histHtml =
         e.history && e.history.length > 0
-          ? `<div class="hac-rec-history">Previously: ${e.history.map(h => `${esc(formatVal(e.decision, h.value))} (${esc(h.by)})`).join(' ← ')}</div>`
+          ? `<div class="hac-rec-history">Previously: ${e.history.map(h => `${esc(formatVal(e.decision, h.value))} (${esc(byText(h))})`).join(' ← ')}</div>`
           : ''
 
       return `
@@ -794,7 +802,7 @@ function renderRecordTab(look: Look): string {
             <span class="hac-rec-status">${esc(e.status)}${e.supersededBy ? ` → ${esc(e.supersededBy)}` : ''}</span>
           </div>
           <div class="hac-rec-prompt">${esc(e.decision.prompt)}</div>
-          <div class="hac-rec-val"><strong>${esc(formatVal(e.decision, e.value))}</strong> <span class="hac-muted">(${esc(e.by)})</span></div>
+          <div class="hac-rec-val"><strong>${esc(formatVal(e.decision, e.value))}</strong> <span class="hac-muted">(${esc(byText(e))})</span></div>
           ${e.note ? `<div class="hac-rec-note">Note: ${esc(e.note)}</div>` : ''}
           ${e.assumption ? `<div class="hac-rec-note">Assumption: ${esc(e.assumption)}</div>` : ''}
           ${histHtml}
@@ -1093,7 +1101,7 @@ function wireInteractiveInputs(): void {
       if (!d) return
       const val = Number(el.value)
       draftValues[did] = val
-      draftBy[did] = 'user'
+      setByUser(did)
       const min = d.min ?? 0
       const max = d.max ?? 100
       const pct = Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100))
@@ -1118,7 +1126,7 @@ function wireInteractiveInputs(): void {
       const val = Number(el.value)
       cur[iid] = val
       draftValues[did] = cur
-      draftBy[did] = 'user'
+      setByUser(did)
 
       const valEl = document.querySelector<HTMLElement>(`[data-alloc-val="${did}:${iid}"]`)
       if (valEl) valEl.textContent = `${val}${unit}`
@@ -1174,7 +1182,7 @@ function wireInteractiveInputs(): void {
       const [moved] = order.splice(dragSrc.idx, 1)
       order.splice(targetIdx, 0, moved!)
       draftValues[did] = order
-      draftBy[did] = 'user'
+      setByUser(did)
       dragSrc = null
       render()
     })
@@ -1281,7 +1289,7 @@ function wireInteractiveInputs(): void {
       const snappedVal = snap(d, min + frac * (max - min))
       const snappedFrac = (snappedVal - min) / (max - min)
       draftValues[did] = snappedVal
-      draftBy[did] = 'user'
+      setByUser(did)
       paintDial(snapVisual ? snappedFrac : frac, snappedVal)
       syncSubmitButton()
     }
@@ -1326,7 +1334,7 @@ function wireInteractiveInputs(): void {
       const max = d.max ?? 100
       const pt = { x: snap(d, min + fx * (max - min)), y: snap(d, min + fy * (max - min)) }
       draftValues[did] = pt
-      draftBy[did] = 'user'
+      setByUser(did)
       if (dotEl) {
         dotEl.style.display = 'block'
         dotEl.style.left = `${fx * 100}%`
@@ -1439,7 +1447,7 @@ document.addEventListener('keydown', ev => {
         draftValues[d.id] = d.multi
           ? [...new Set([...(Array.isArray(draftValues[d.id]) ? (draftValues[d.id] as string[]) : []), opt.id])]
           : opt.id
-        draftBy[d.id] = 'user'
+        setByUser(d.id)
         render()
       }
     }
@@ -1493,7 +1501,7 @@ document.addEventListener('click', async ev => {
     } else {
       draftValues[did] = oid
     }
-    draftBy[did] = 'user'
+    setByUser(did)
     showTypedBox[did] = false
     render()
     return
@@ -1505,7 +1513,7 @@ document.addEventListener('click', async ev => {
     const cur = { ...((draftValues[did] as Record<string, boolean>) ?? {}) }
     cur[iid] = !cur[iid]
     draftValues[did] = cur
-    draftBy[did] = 'user'
+    setByUser(did)
     render()
     return
   }
@@ -1523,7 +1531,7 @@ document.addEventListener('click', async ev => {
     const [item] = order.splice(idx, 1)
     order.splice(nextIdx, 0, item!)
     draftValues[did] = order
-    draftBy[did] = 'user'
+    setByUser(did)
     render()
     return
   }
@@ -1552,7 +1560,7 @@ document.addEventListener('click', async ev => {
       })
       draftValues[did] = scaled
     }
-    draftBy[did] = 'user'
+    setByUser(did)
     render()
     return
   }
@@ -1563,7 +1571,7 @@ document.addEventListener('click', async ev => {
     if (!d || isDidReadonly(did)) return
     const cur = typeof draftValues[did] === 'number' ? (draftValues[did] as number) : ((d.min ?? 0) + (d.max ?? 100)) / 2
     draftValues[did] = snap(d, cur + delta * (d.step ?? 1))
-    draftBy[did] = 'user'
+    setByUser(did)
     render()
     return
   }
@@ -1622,6 +1630,7 @@ document.addEventListener('click', async ev => {
         id: d.id,
         value,
         by,
+        ...(by === 'user' && !moved.has(d.id) ? { asShown: true as const } : {}),
         ...(note ? { note } : {}),
         ...(assumption ? { assumption } : {}),
       }

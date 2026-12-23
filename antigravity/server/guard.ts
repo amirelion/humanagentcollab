@@ -1,4 +1,4 @@
-import type { Decision, Json } from './core'
+import type { By, Decision, Json } from './core'
 
 // Shared by the server and the UI, so both keep the same rule. Types only
 // above: the UI is built for the browser and cannot load the server's code.
@@ -13,3 +13,6 @@ export function isRiskyValue(d: Decision, value: Json | undefined): boolean {
 export function isGuarded(d: Decision): boolean {
   return d.door === 'one-way' || isRiskyValue(d, d.recommendation?.value) || isRiskyValue(d, d.default)
 }
+
+/** Who settled an answer, in a word or two: `user`, or `user, accepted as shown` where nothing was set. */
+export const byText = (a: { by: By; asShown?: true }): string => (a.asShown === true ? `${a.by}, accepted as shown` : a.by)

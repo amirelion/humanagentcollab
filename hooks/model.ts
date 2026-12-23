@@ -8,6 +8,7 @@ import type {
   Level,
   Option,
   Patterns,
+  Pending,
   Request,
 } from '../types'
 
@@ -273,7 +274,9 @@ function itemsOf(raw: unknown, kind: string, least: number): NonNullable<Decisio
   return out
 }
 
-function decision(raw: unknown, index: number, taken: Set<string>): Decision | string {
+// Claude's built-in question has no door (`isBoxed`): there it stays unknown. Anywhere
+// else a door left out is asked for, as guessing "two-way" would drop the guard unseen.
+function decision(raw: unknown, index: number, taken: Set<string>, isBoxed: boolean): Decision | string {
   if (!isObject(raw)) return 'must be an object'
   const prompt = text(raw.prompt, 300)
   if (prompt === undefined) return '.prompt is required: the question, in a few words'
@@ -298,11 +301,16 @@ function decision(raw: unknown, index: number, taken: Set<string>): Decision | s
     return `.kind ${asked === undefined ? 'is missing' : `"${asked}" is not known`} and there are no options to draw as cards; use one of: ${Object.keys(SHAPES).join(', ')}`
   }
 
+  const door: Door | undefined = raw.door === 'one-way' || raw.door === 'two-way' ? raw.door : undefined
+  if (door === undefined && !isBoxed) {
+    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later'
+  }
+
   const d: Decision = {
     id: freshId(raw.id, 'd', index, taken),
     kind,
     prompt,
-    door: (raw.door === 'one-way' ? 'one-way' : 'two-way') satisfies Door,
+    ...(door === undefined ? {} : { door }),
   }
   const detail = text(raw.detail, 2000)
   const replaces = text(raw.replaces, 40)
@@ -396,10 +404,11 @@ export function normalize(
     return { error: `\`decisions\` has more than ${MAX_DECISIONS} decisions; ask in smaller groups.` }
   }
 
+  const via = input.via === 'standard-box' ? 'standard-box' : 'hac'
   const taken = new Set<string>()
   const decisions: Decision[] = []
   for (const [i, raw] of input.decisions.entries()) {
-    const made = decision(raw, i, taken)
+    const made = decision(raw, i, taken, via === 'standard-box')
     if (typeof made === 'string') {
       return { error: `decisions[${i}]${made.startsWith('.') ? '' : ' '}${made}` }
     }
@@ -415,7 +424,7 @@ export function normalize(
       title: text(input.title, 80) ?? decisions[0]!.prompt.slice(0, 80),
       ...(context === undefined ? {} : { context }),
       decisions,
-      via: input.via === 'standard-box' ? 'standard-box' : 'hac',
+      via,
       startedAt: now,
       ...(agentId === undefined ? {} : { agentId }),
     },
@@ -478,6 +487,16 @@ export function isAnswered(d: Decision, v: Json | undefined): boolean {
   }
 }
 
+/** What `Pending.open` holds while a decision's own-answer box is open. */
+export const otherKey = (id: string): string => `other/${id}`
+
+/** A waiting request with a decision's typed answer dropped and its box closed: its control counts again. */
+export function untyped(p: Pending, id: string): Pending {
+  const { [id]: _, ...other } = p.other
+
+  return { ...p, other, open: p.open.filter(k => k !== otherKey(id)) }
+}
+
 /** What to tell the person who presses Choose on a decision that has no answer yet. */
 export function missingText(d: Decision): string {
   return shapeOf(d) === 'allocation'
@@ -499,66 +518,87 @@ export function quoted(text: string, max = 300): string {
   return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
 }
 
-/** A value in words, for Claude and for the record; `said` writes out what a person typed, and the names of options. */
-export function valueText(d: Decision, v: Json | undefined, said: (text: string) => string = quoted): string {
+/**
+ * A value in words; `said` writes out what a person typed, and the names of
+ * options, and `name` every other label. For Claude, use `claudeText`.
+ */
+export function valueText(
+  d: Decision,
+  v: Json | undefined,
+  said: (text: string) => string = quoted,
+  name: (label: string) => string = label => label,
+): string {
   if (v === undefined || v === null) return 'nothing'
+  // Too short to quote, but a line break in it would still start a new line.
+  const unit = (d.unit ?? '').replace(/\s+/g, ' ')
   switch (shapeOf(d)) {
     case 'options': {
-      const name = (id: Json): string => said(d.options?.find(o => o.id === id)?.label ?? String(id))
+      const option = (id: Json): string => said(d.options?.find(o => o.id === id)?.label ?? String(id))
 
-      return Array.isArray(v) ? v.map(name).join(', ') || 'nothing' : name(v)
+      return Array.isArray(v) ? v.map(option).join(', ') || 'nothing' : option(v)
     }
     case 'items': {
       if (!isObject(v)) return said(String(v))
       const picked = v
 
-      return (d.items ?? []).map(i => `${i.label}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${picked[i.id] === true ? 'yes' : 'no'}`).join('; ')
     }
     case 'range': {
       if (typeof v !== 'number') return said(String(v))
       const ends =
         d.minLabel !== undefined || d.maxLabel !== undefined
-          ? ` (from ${d.min} ${d.minLabel ?? ''} to ${d.max} ${d.maxLabel ?? ''})`.replace(/ +\)/, ')').replace(/ {2,}/g, ' ')
+          ? ` (from ${[d.min, d.minLabel && name(d.minLabel), 'to', d.max, d.maxLabel && name(d.maxLabel)].filter(part => part !== undefined).join(' ')})`
           : ` (range ${d.min} to ${d.max})`
 
-      return `${v}${d.unit ?? ''}${ends}`
+      return `${v}${unit}${ends}`
     }
     case 'point': {
       if (!isObject(v)) return said(String(v))
 
-      return `${d.xLabel ?? 'x'} ${String(v.x)}, ${d.yLabel ?? 'y'} ${String(v.y)} (each ${d.min} to ${d.max})`
+      return `${name(d.xLabel ?? 'x')} ${String(v.x)}, ${name(d.yLabel ?? 'y')} ${String(v.y)} (each ${d.min} to ${d.max})`
     }
     case 'order': {
       if (!Array.isArray(v)) return said(String(v))
 
-      return v.map((id, i) => `#${i + 1} ${d.items?.find(x => x.id === id)?.label ?? String(id)}`).join(' → ')
+      return v.map((id, i) => `#${i + 1} ${name(d.items?.find(x => x.id === id)?.label ?? String(id))}`).join(' → ')
     }
     case 'allocation': {
       if (!isObject(v)) return said(String(v))
       const parts = partsOf(d, v)
 
-      return (d.items ?? []).map(i => `${i.label}: ${parts[i.id]}${d.unit ?? ''}`).join('; ')
+      return (d.items ?? []).map(i => `${name(i.label)}: ${parts[i.id]}${unit}`).join('; ')
     }
   }
 }
 
+/** A value in words for Claude, with every label in quotes, as the record may be read long after it was written. */
+export const claudeText = (d: Decision, v: Json | undefined): string => valueText(d, v, quoted, quoted)
+
+// What the person just wrote goes to Claude whole: only the record's lines are cut.
+const whole = (text: string): string => quoted(text, Infinity)
+
+/** Who settled an answer, in a word or two: `user`, or `user, accepted as shown` where nothing was set. */
+export const byText = (a: { by: By; asShown?: true }): string => (a.asShown === true ? `${a.by}, accepted as shown` : a.by)
+
 function line(d: Decision, a: Answer): string {
-  const value = valueText(d, a.value)
+  const value = claudeText(d, a.value)
   const said =
     a.by === 'dismissed'
       ? 'dismissed without an answer'
       : a.by === 'typed'
-        ? `the user typed their own answer: "${String(a.value)}" (typed)`
+        ? `the user typed their own answer: ${whole(String(a.value))} (typed)`
         : a.by === 'parked'
           ? `parked for later; go on with the default ${value} and treat it as provisional (parked)`
           : a.by === 'claude'
             ? `the user pressed "Decide for me", so your pick stands: ${value} (claude)`
-            : `chose ${value} (user)`
-  const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${a.note.trim()}` : ''
+            : a.asShown === true
+              ? `accepted ${value} as it was shown, without setting it (user)`
+              : `chose ${value} (user)`
+  const note = a.note !== undefined && a.note.trim() !== '' ? ` Note: ${whole(a.note)}` : ''
 
-  const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${a.assumption.trim()}` : ''
+  const bet = a.assumption !== undefined && a.assumption.trim() !== '' ? ` Assumption: ${whole(a.assumption)}` : ''
 
-  return `${d.prompt}: ${said}.${note}${bet}`
+  return `${quoted(d.prompt)}: ${said}.${note}${bet}`
 }
 
 /** One line per decision, for the model. */
@@ -615,12 +655,13 @@ export function addEntries(
       decision: d,
       value: answer.value,
       by: answer.by,
+      ...(answer.asShown === true ? { asShown: true as const } : {}),
       ...(answer.note !== undefined && answer.note.trim() !== '' ? { note: answer.note.trim() } : {}),
       ...(answer.assumption !== undefined && answer.assumption.trim() !== '' ? { assumption: answer.assumption.trim() } : {}),
       via: request.via,
       status: statusOf(answer.by),
       history: [],
-      ...(isCounted && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
+      ...(isCounted && answer.asShown !== true && (answer.by === 'user' || answer.by === 'claude') ? { tallied: { value: answer.value, by: answer.by } } : {}),
     }
     // One already replaced keeps its replacement, unless that was removed and it is open again.
     const isReplaced = standing(out).some(e => e.id === d.replaces && e.status === 'superseded')
@@ -642,18 +683,19 @@ export function addEntries(
 
 /** The record with one entry's answer changed, the old one kept in its history. */
 export function changeEntry(list: Entry[], id: string, value: Json, by: By, now: number): Entry[] {
-  return list.map(e =>
-    e.id !== id
-      ? e
-      : {
-          ...e,
-          value,
-          by,
-          at: now,
-          status: 'decided' as const,
-          history: [{ at: e.at, value: e.value, by: e.by }, ...e.history].slice(0, 20),
-        },
-  )
+  return list.map(e => {
+    if (e.id !== id) return e
+    const { asShown, ...rest } = e
+
+    return {
+      ...rest,
+      value,
+      by,
+      at: now,
+      status: 'decided' as const,
+      history: [{ at: e.at, value: e.value, by: e.by, ...(asShown === true ? { asShown } : {}) }, ...e.history].slice(0, 20),
+    }
+  })
 }
 
 export function accent(o: Option, index: number, palette: readonly string[] = PALETTE): string {
@@ -685,12 +727,12 @@ const sliderKey = (d: Decision): string | undefined =>
     ? `${d.minLabel}|${d.maxLabel}`.toLowerCase()
     : undefined
 
-/** The counts with this request's own answers added: parked, typed and dismissed ones say nothing. */
+/** The counts with this request's own answers added: parked, typed and dismissed ones say nothing, nor do ones accepted as shown. */
 export function tally(p: Patterns, request: Request, answers: Answer[]): Patterns {
   const out: Patterns = { ...p, sliders: { ...p.sliders } }
   for (const d of request.decisions) {
     const a = answers.find(x => x.id === d.id)
-    if (a === undefined || (a.by !== 'user' && a.by !== 'claude')) continue
+    if (a === undefined || a.asShown === true || (a.by !== 'user' && a.by !== 'claude')) continue
 
     if (shapeOf(d) === 'options' && d.multi !== true) {
       out.asked++
@@ -758,23 +800,25 @@ export function usualSpot(p: Patterns, d: Decision): number | undefined {
   return snap(d, (d.min ?? 0) + seen.mean * ((d.max ?? 100) - (d.min ?? 0)))
 }
 
-/** The few words the finished question's row shows. */
+/** The few words the finished question's row shows. Claude reads them too, as the first line of the result. */
 export function shownLine(request: Request, answers: Answer[]): string {
   const parts = request.decisions.flatMap(d => {
     const a = answers.find(x => x.id === d.id)
     if (a === undefined) return []
-    const value = valueText(d, a.value)
+    const value = claudeText(d, a.value)
 
     return [
       a.by === 'dismissed'
         ? 'Dismissed'
         : a.by === 'typed'
-          ? `Typed: "${String(a.value)}"`
+          ? `Typed: ${quoted(String(a.value))}`
           : a.by === 'parked'
             ? `Parked · going on with ${value}`
             : a.by === 'claude'
               ? `Claude decided: ${value}`
-              : `Chose ${value}`,
+              : a.asShown === true
+                ? `Accepted ${value} as shown`
+                : `Chose ${value}`,
     ]
   })
   const unique = [...new Set(parts)]
@@ -914,13 +958,15 @@ export function whoLine(e: Entry): string {
       ? `Claude decided ${value}`
       : e.by === 'typed'
         ? `You typed ${value}`
-        : `You chose ${value}`
+        : e.asShown === true
+          ? `You accepted ${value} as shown`
+          : `You chose ${value}`
 }
 
 /** One entry as a line of text for Claude, led by its id. */
 export function entryLine(e: Entry): string {
   return (
-    `${e.id} · ${e.status} · ${e.title} — ${e.decision.prompt}: ${valueText(e.decision, e.value)} (${e.by})` +
+    `${e.id} · ${e.status} · ${quoted(e.title)} — ${quoted(e.decision.prompt)}: ${claudeText(e.decision, e.value)} (${byText(e)})` +
     (e.note !== undefined && e.note !== '' ? ` · note: ${quoted(e.note)}` : '') +
     (e.assumption !== undefined && e.assumption !== '' ? ` · assumption: ${quoted(e.assumption)}` : '')
   )
@@ -949,7 +995,7 @@ export function reworkText(e: Entry, from: Json, to: Json, isFull: boolean): str
     : ''
 
   return (
-    `Decision ${quoted(e.title)} changed from ${valueText(e.decision, from)} to ${valueText(e.decision, to)}${note}.` +
+    `Decision ${quoted(e.title)} changed from ${claudeText(e.decision, from)} to ${claudeText(e.decision, to)}${note}.` +
     ` Rework what depended on it.${asked}`
   )
 }

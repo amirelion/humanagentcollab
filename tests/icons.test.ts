@@ -84,7 +84,7 @@ test('Claude is given the list of icon names and is no longer asked for an emoji
 })
 
 test('a long icon name is kept whole', async () => {
-  const got = normalize({ title: 'T', decisions: [{ prompt: 'P', options: [{ label: 'A', icon: 'message-circle' }, { label: 'B' }] }] }, 0, 'r1')
+  const got = normalize({ title: 'T', decisions: [{ prompt: 'P', door: 'two-way', options: [{ label: 'A', icon: 'message-circle' }, { label: 'B' }] }] }, 0, 'r1')
 
   expect(JSON.stringify(got)).toContain('"message-circle"')
 })

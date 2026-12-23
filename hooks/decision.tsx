@@ -7,22 +7,27 @@ import { controlFor } from './controls/index'
 import type { El } from './controls/index'
 import { kids } from './controls/types'
 import { lookFor } from './looks'
-import { hintFor, isAnswered, leftOf, missingText, shapeOf, usualSpot, valueText } from './model'
+import { hintFor, isAnswered, leftOf, missingText, otherKey, shapeOf, untyped, usualSpot, valueText } from './model'
 
 const pendingAtom = atom({ plugin: 'hac', key: 'pending' } as const, NO_PENDING, PENDING_SHAPE)
 const settingsAtom = atom({ plugin: 'hac', key: 'settings' } as const, DEFAULTS, SETTINGS_SHAPE)
 
-const NOTE = 'note'
 // The most of a typed answer or note that is kept: enough for any real one.
 const MOST = 2000
 const capped = (text: string): string => Array.from(text).slice(0, MOST).join('')
-const OTHER = 'other'
+const noteKey = (id: string): string => `note/${id}`
 
-// What is being typed into a request's note box, by request: the person may
-// press Choose without pressing Enter in the box first.
-const typing = new Map<string, string>()
-// The same for what they are betting on, by request and then by decision.
-const betting = new Map<string, Record<string, string>>()
+// What is being typed and not yet kept, by request and then by decision: the
+// person may press Choose without pressing Enter in the box first.
+type Typing = Map<string, Record<string, string>>
+const noting: Typing = new Map()
+const betting: Typing = new Map()
+const answering: Typing = new Map()
+
+function keep(where: Typing, reqId: string, id: string, value: string | undefined): void {
+  const { [id]: _, ...rest } = where.get(reqId) ?? {}
+  where.set(reqId, value === undefined ? rest : { ...rest, [id]: value })
+}
 
 // A function declaration, as the loader follows `$` across files only into one.
 function patch($: EngineInterface, reqId: string, change: (p: Pending) => Pending): Promise<unknown> {
@@ -53,8 +58,7 @@ const isUntouched = (d: Decision, v: Json | undefined): boolean =>
  * them to the `decide` call, which waits on that pane (see `runDecide`).
  */
 export async function settle($: EngineInterface, reqId: string, answers: Answer[]): Promise<void> {
-  typing.delete(reqId)
-  betting.delete(reqId)
+  for (const where of [noting, betting, answering]) where.delete(reqId)
   await patch($, reqId, p => (p.answers === undefined ? { ...p, answers } : p))
   await $.ui.close({ id: paneFor(reqId), value: answers })
 }
@@ -67,6 +71,10 @@ function doorBadge(el: El, d: Decision): RenderElement {
   return d.door === 'one-way' ? (
     <Text size="caption" weight="semibold" color="error">
       One-way door · hard to undo
+    </Text>
+  ) : d.door === undefined ? (
+    <Text size="caption" dimColor>
+      Claude did not say how hard this is to undo
     </Text>
   ) : (
     <Text size="caption" color="success">
@@ -99,27 +107,45 @@ export async function drawRequest(
     request.via === 'standard-box' && saved.text === 'minimal' ? { ...saved, text: 'standard' as const } : saved
   const all = request.decisions
   const look = lookFor(saved)
-  const isTwoWay = all.every(d => d.door !== 'one-way')
-  const note = (): string => (typing.get(reqId) ?? pending.notes['*'] ?? '').trim()
+  const isGroup = all.length > 1
+  const noteOf = (p: Pending, d: Decision): string => (noting.get(reqId)?.[d.id] ?? p.notes[d.id] ?? '').trim()
+  // In a group a typed answer waits with the others until Confirm; a question alone sends it at once.
+  const typedOf = (p: Pending, d: Decision): string =>
+    isGroup ? ((p.open.includes(otherKey(d.id)) ? answering.get(reqId)?.[d.id] : undefined) ?? p.other[d.id] ?? '').trim() : ''
 
   const betOn = (d: Decision): string => betting.get(reqId)?.[d.id] ?? pending.assumptions[d.id] ?? ''
 
-  // The answers with what the person wrote beside them: one note for the whole
-  // request, on its first answer, and an assumption for each guarded decision.
-  const withNote = (answers: Answer[]): Answer[] => {
-    const text = note()
+  const now = async (): Promise<Pending | undefined> => (await read($, pendingAtom)).find(p => p.request.reqId === reqId)
 
-    return answers.map((a, i) => {
-      const d = all.find(x => x.id === a.id)
-      const bet = d !== undefined && isGuarded(d) ? betOn(d).trim() : ''
+  // Whether the person has answered this one of a group themself, so that no button for the rest replaces it.
+  const isSet = (p: Pending, d: Decision): boolean =>
+    typedOf(p, d) !== '' || (p.touched.includes(d.id) && isAnswered(d, p.draft[d.id]))
+  // What Decide, Park and Dismiss act on: a question alone, or those of a group that are still open.
+  const restOf = (p: Pending): Decision[] => (isGroup ? all.filter(d => !isSet(p, d)) : all)
 
-      return {
-        ...a,
-        ...(i === 0 && text !== '' ? { note: capped(text) } : {}),
-        ...(bet === '' ? {} : { assumption: capped(bet) }),
-      }
-    })
+  const ownAnswer = (p: Pending, d: Decision): Answer => {
+    const typed = typedOf(p, d)
+
+    return typed !== ''
+      ? { id: d.id, value: capped(typed), by: 'typed' }
+      : { id: d.id, value: p.draft[d.id] as Json, by: 'user', ...(p.touched.includes(d.id) ? {} : { asShown: true as const }) }
   }
+
+  // Ends the request: `fill` answers the decisions given, the person's own answers stand for the
+  // others, and each answer takes the note and the assumption written beside it.
+  const finish = (p: Pending, filled: Decision[], fill: (d: Decision) => Answer): Promise<void> =>
+    settle(
+      $,
+      reqId,
+      all.map(d => {
+        const a = filled.includes(d) ? fill(d) : ownAnswer(p, d)
+        if (a.by === 'dismissed') return a
+        const note = noteOf(p, d)
+        const bet = isGuarded(d) ? betOn(d).trim() : ''
+
+        return { ...a, ...(note === '' ? {} : { note: capped(note) }), ...(bet === '' ? {} : { assumption: capped(bet) }) }
+      }),
+    )
 
   // At minimal text a decision's own words are left out: More brings them back,
   // one decision at a time, with the background when it is the first.
@@ -131,6 +157,79 @@ export async function drawRequest(
       (d.items ?? []).some(item => item.detail !== undefined) ||
       (i === 0 && request.context !== undefined))
   const isAnyOpen = all.some(d => pending.open.includes(moreKey(d)))
+
+  const suffix = (d: Decision): string => (isGroup ? `-${d.id}` : '')
+  // The boxes for a decision's note and its own-words answer, and the buttons that open them:
+  // under the decision itself in a group, else at the end.
+  const boxes = (d: Decision): (RenderElement | undefined)[] => {
+    const typed = typedOf(pending, d)
+    const note = noteOf(pending, d)
+
+    return [
+      pending.open.includes(noteKey(d.id)) ? (
+        <Input
+          key={`${pre}note-text${suffix(d)}`}
+          label="Note for Claude"
+          placeholder="Anything Claude should know about this choice"
+          value={pending.notes[d.id] ?? ''}
+          onInput={value => keep(noting, reqId, d.id, value)}
+          onSubmit={value => {
+            keep(noting, reqId, d.id, value)
+            void patch($, reqId, p => ({ ...p, notes: { ...p.notes, [d.id]: value }, open: p.open.filter(k => k !== noteKey(d.id)) }))
+          }}
+        />
+      ) : note !== '' ? (
+        <Text size="footnote" dimColor wrap="wrap">{`Your note: ${note}`}</Text>
+      ) : undefined,
+      pending.open.includes(otherKey(d.id)) ? (
+        <Input
+          key={`${pre}other-text${suffix(d)}`}
+          label="Something else"
+          placeholder="Type your own answer and press Enter"
+          submitLabel={isGroup ? 'Keep' : 'Send'}
+          value={pending.other[d.id] ?? ''}
+          onInput={value => keep(answering, reqId, d.id, value)}
+          onSubmit={async value => {
+            const own = capped(value.trim())
+            if (isGroup) {
+              await patch($, reqId, p => (own === '' ? untyped(p, d.id) : { ...untyped(p, d.id), other: { ...p.other, [d.id]: own } }))
+
+              return
+            }
+            const fresh = own === '' ? undefined : await now()
+            if (fresh !== undefined) await finish(fresh, all, () => ({ id: d.id, value: own, by: 'typed' }))
+          }}
+        />
+      ) : typed !== '' ? (
+        <Text size="footnote" wrap="wrap">{`Your answer, in place of the control above: ${typed}`}</Text>
+      ) : undefined,
+    ]
+  }
+  const boxButtons = (d: Decision): RenderElement[] => {
+    const isNoteOpen = pending.open.includes(noteKey(d.id))
+    const isOtherOpen = pending.open.includes(otherKey(d.id))
+    const hasTyped = (pending.other[d.id] ?? '') !== ''
+
+    return [
+      <Button
+        key={`${pre}note${suffix(d)}`}
+        label={isNoteOpen ? 'Hide note' : noteOf(pending, d) === '' ? 'Add a note' : 'Edit note'}
+        dimColor
+        onPress={() => patch($, reqId, p => ({ ...p, open: toggled(p.open, noteKey(d.id)) }))}
+      />,
+      <Button
+        key={`${pre}other${suffix(d)}`}
+        label={isOtherOpen ? (hasTyped ? 'Remove your answer' : 'Never mind') : hasTyped ? 'Edit your answer' : 'Something else'}
+        dimColor
+        onPress={() => {
+          // The box opens on what was kept, not on what was typed and dropped before.
+          keep(answering, reqId, d.id, undefined)
+
+          return patch($, reqId, p => (p.open.includes(otherKey(d.id)) ? untyped(p, d.id) : { ...p, open: [...p.open, otherKey(d.id)] }))
+        }}
+      />,
+    ]
+  }
 
   const blocks = all.map((d, i) => {
     const isOpen = pending.open.includes(moreKey(d))
@@ -158,7 +257,7 @@ export async function drawRequest(
           ) : (
             doorBadge(el, d)
           ),
-          d.door === 'one-way' && isUntouched(d, pending.draft[d.id]) ? (
+          d.door === 'one-way' && typedOf(pending, d) === '' && isUntouched(d, pending.draft[d.id]) ? (
             <Text size="caption" dimColor wrap="wrap">
               Nothing chosen yet: hard to undo, so the pick is yours
             </Text>
@@ -202,7 +301,8 @@ export async function drawRequest(
                 const isSame = JSON.stringify(value) === JSON.stringify(was)
 
                 return {
-                  ...p,
+                  // The control was used last, so it stands, not what was typed before.
+                  ...untyped(p, d.id),
                   draft: { ...p.draft, [d.id]: value },
                   touched: isSame || p.touched.includes(d.id) ? p.touched : [...p.touched, d.id],
                 }
@@ -219,12 +319,18 @@ export async function drawRequest(
               placeholder="If this turns out wrong, look at the choice again"
               submitLabel="Keep"
               value={betOn(d)}
-              onInput={value => void betting.set(reqId, { ...betting.get(reqId), [d.id]: value })}
+              onInput={value => keep(betting, reqId, d.id, value)}
               onSubmit={value => {
-                betting.set(reqId, { ...betting.get(reqId), [d.id]: value })
+                keep(betting, reqId, d.id, value)
                 void patch($, reqId, p => ({ ...p, assumptions: { ...p.assumptions, [d.id]: value } }))
               }}
             />
+          ) : undefined,
+          isGroup ? boxes(d) : undefined,
+          isGroup ? (
+            <Box flexDirection="row" flexWrap="wrap" gap={1}>
+              {boxButtons(d)}
+            </Box>
           ) : undefined,
         )}
       </Box>
@@ -232,9 +338,9 @@ export async function drawRequest(
   })
 
   const choose = async (): Promise<void> => {
-    const fresh = (await read($, pendingAtom)).find(p => p.request.reqId === reqId)
+    const fresh = await now()
     if (fresh === undefined) return
-    const open = all.find(d => !isAnswered(d, fresh.draft[d.id]))
+    const open = all.find(d => typedOf(fresh, d) === '' && !isAnswered(d, fresh.draft[d.id]))
     if (open !== undefined) {
       const isSplit = shapeOf(open) === 'allocation'
       $.ui.toast(
@@ -247,19 +353,31 @@ export async function drawRequest(
 
       return
     }
-    await settle(
-      $,
-      reqId,
-      withNote(all.map(d => ({ id: d.id, value: fresh.draft[d.id] as Json, by: 'user' as const }))),
-    )
+    await finish(fresh, [], d => ownAnswer(fresh, d))
   }
 
-  const isReady = all.every(d => isAnswered(d, pending.draft[d.id]))
+  const isReady = all.every(d => typedOf(pending, d) !== '' || isAnswered(d, pending.draft[d.id]))
   // Neither hands the choice back when it would land on a risky option: that one is the person's.
-  const canDecide = isTwoWay && all.every(d => d.recommendation !== undefined && !isRiskyChoice(d, d.recommendation.value))
-  const canPark = isTwoWay && all.every(d => d.default !== undefined && !isRiskyChoice(d, d.default))
-  const isNoteOpen = pending.open.includes(NOTE)
-  const isOtherOpen = pending.open.includes(OTHER)
+  const canDecide = (p: Pending): boolean =>
+    restOf(p).length > 0 &&
+    restOf(p).every(d => d.door !== 'one-way' && d.recommendation !== undefined && !isRiskyChoice(d, d.recommendation.value))
+  const canPark = (p: Pending): boolean =>
+    restOf(p).length > 0 && restOf(p).every(d => d.door !== 'one-way' && d.default !== undefined && !isRiskyChoice(d, d.default))
+  // What a button covers: a question alone, all of a group, or what the person left open of it.
+  const open = restOf(pending).length
+  const covers = !isGroup ? 'one' : open > 0 && open < all.length ? 'rest' : 'all'
+  // Checked again when pressed: what was drawn may be a press behind.
+  const hand = async (can: (p: Pending) => boolean, fill: (d: Decision) => Answer): Promise<void> => {
+    const fresh = await now()
+    if (fresh !== undefined && can(fresh)) await finish(fresh, restOf(fresh), fill)
+  }
+  const dismiss = async (): Promise<void> => {
+    const fresh = await now()
+    if (fresh === undefined) return
+    const rest = restOf(fresh)
+    // With everything answered there is no rest: the button says "Dismiss all", and does.
+    await finish(fresh, rest.length === 0 ? all : rest, d => ({ id: d.id, value: null, by: 'dismissed' }))
+  }
 
   return (
     <Box flexDirection="column" gap={1}>
@@ -276,56 +394,26 @@ export async function drawRequest(
         )}
       </Box>
       {blocks}
-      {kids(
-        isNoteOpen ? (
-          <Input
-            key={`${pre}note-text`}
-            label="Note for Claude"
-            placeholder="Anything Claude should know about this choice"
-            value={pending.notes['*'] ?? ''}
-            onInput={value => void typing.set(reqId, value)}
-            onSubmit={value => {
-              typing.set(reqId, value)
-              void patch($, reqId, p => ({ ...p, notes: { ...p.notes, '*': value }, open: p.open.filter(k => k !== NOTE) }))
-            }}
-          />
-        ) : note() !== '' ? (
-          <Text size="footnote" dimColor wrap="wrap">{`Your note: ${note()}`}</Text>
-        ) : undefined,
-        isOtherOpen ? (
-          <Input
-            key={`${pre}other-text`}
-            label="Something else"
-            placeholder="Type your own answer and press Enter"
-            submitLabel="Send"
-            onSubmit={value => {
-              const typed = capped(value.trim())
-              if (typed === '') return
-              void settle($, reqId, withNote(all.map(d => ({ id: d.id, value: typed, by: 'typed' as const }))))
-            }}
-          />
-        ) : undefined,
-      )}
+      {isGroup ? [] : kids(boxes(all[0]!))}
       <Box flexDirection="row" flexWrap="wrap" gap={1}>
         {kids(
-          <Button key={`${pre}choose`} label={all.length === 1 ? 'Choose' : 'Confirm choices'} variant={isReady ? 'primary' : 'secondary'} dimColor={!isReady} onPress={choose} />,
-          canDecide ? (
+          <Button key={`${pre}choose`} label={isGroup ? 'Confirm choices' : 'Choose'} variant={isReady ? 'primary' : 'secondary'} dimColor={!isReady} onPress={choose} />,
+          canDecide(pending) ? (
             <Button
               key={`${pre}decide-for-me`}
-              label={all.length === 1 ? 'Decide for me' : 'Decide all for me'}
-              onPress={() => settle($, reqId, withNote(all.map(d => ({ id: d.id, value: d.recommendation!.value, by: 'claude' as const }))))}
+              label={{ one: 'Decide for me', all: 'Decide all for me', rest: 'Decide the rest for me' }[covers]}
+              onPress={() => hand(canDecide, d => ({ id: d.id, value: d.recommendation!.value, by: 'claude' }))}
             />
           ) : undefined,
-          canPark ? (
+          canPark(pending) ? (
             <Button
               key={`${pre}park`}
-              label={all.length === 1 ? 'Park for later' : 'Park all for later'}
-              onPress={() => settle($, reqId, withNote(all.map(d => ({ id: d.id, value: d.default as Json, by: 'parked' as const }))))}
+              label={{ one: 'Park for later', all: 'Park all for later', rest: 'Park the rest for later' }[covers]}
+              onPress={() => hand(canPark, d => ({ id: d.id, value: d.default as Json, by: 'parked' }))}
             />
           ) : undefined,
-          <Button key={`${pre}note`} label={isNoteOpen ? 'Hide note' : note() === '' ? 'Add a note' : 'Edit note'} dimColor onPress={() => patch($, reqId, p => ({ ...p, open: toggled(p.open, NOTE) }))} />,
-          <Button key={`${pre}other`} label={isOtherOpen ? 'Never mind' : 'Something else'} dimColor onPress={() => patch($, reqId, p => ({ ...p, open: toggled(p.open, OTHER) }))} />,
-          <Button key={`${pre}dismiss`} label="Dismiss" dimColor onPress={() => settle($, reqId, all.map(d => ({ id: d.id, value: null, by: 'dismissed' as const })))} />,
+          isGroup ? undefined : boxButtons(all[0]!),
+          <Button key={`${pre}dismiss`} label={{ one: 'Dismiss', all: 'Dismiss all', rest: 'Dismiss the rest' }[covers]} dimColor onPress={dismiss} />,
         )}
       </Box>
     </Box>

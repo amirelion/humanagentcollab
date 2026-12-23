@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ASK, OPTIONS, START, SURFACES, ask, questionPane, record, row, world } from './kit'
+import { ASK, DECIDE, OPTIONS, START, SURFACES, ask, questionPane, record, row, world } from './kit'
 
 for (const surface of SURFACES) {
   test(`${surface}: a decide call draws one Button per option; a pick then Choose answers it`, async ($, on) => {
@@ -108,6 +108,16 @@ test('input that cannot be drawn is refused with what to fix', async ($, on) => 
   const got = await (await ask($, w, { title: 'T', decisions: [{ kind: 'carousel', prompt: 'Pick' }] })).call
 
   expect(got.deny).toContain('decisions[0].kind')
+  expect(record(w)).toEqual([])
+})
+
+test('a call without a door is refused, so nobody is told it is easy to undo', async ($, on) => {
+  const w = world(on)
+  await $.session.start(START)
+  const got = (await $.tool.run({ tool: DECIDE, tool_use_id: 'tu1', title: 'T', decisions: [{ prompt: 'Pick', options: OPTIONS }] } as never)) as unknown as { deny?: string }
+
+  expect(got.deny).toContain('decisions[0].door is required')
+  expect(w.panes.size).toBe(0)
   expect(record(w)).toEqual([])
 })
 

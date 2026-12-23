@@ -109,7 +109,7 @@ test('a note travels with the choice', async ($, on) => {
   await w.clock.advance(300)
   const got = await call
 
-  expect(got.result).toContain('Note: keep RSS')
+  expect(got.result).toContain('Note: "keep RSS"')
   expect(record(w)[0]).toMatchObject({ value: 'o2', by: 'user', note: 'keep RSS' })
   expect(record(w)[0]).toMatchObject({ note: 'keep RSS' })
   await ui.unmount()

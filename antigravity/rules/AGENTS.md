@@ -7,9 +7,9 @@ After calling `decide`, **stop your turn** (call no more tools) and add at most 
 
 ## How to construct `decide` calls
 - Pass `project` set to the active workspace/project name (when working in a project) so decisions stay cleanly scoped per project in the Record tab.
-- Give each decision a short `prompt` and mark what it costs to get wrong with `door`:
+- Give each decision a short `prompt` and always mark what it costs to get wrong with `door` (a call without it is refused; when in doubt, `"one-way"`):
   - `"one-way"` when it is hard to undo (HAC starts with nothing selected, removes "Decide for me" and "Park for later", and offers an optional pre-mortem assumption/revisit trigger field).
-  - `"two-way"` (default) when easy to change later.
+  - `"two-way"` when easy to change later.
 - Add your `recommendation` (`value` matching the control, `confidence` from `0` to `100`, and a one-line `reason`).
 - For a two-way door, include a `default` you will go on with if the user parks the decision.
 - Group related decisions into one `decide` call; put decisions that depend on an earlier answer in a later call.
@@ -37,4 +37,4 @@ For each option provide:
 - Check `decisions` when you want to see the active `text` density (`minimal` / `standard` / `full`), `tone` (`1` plain → `5` full comedy — tone touches title and prompt lines only; labels, summaries, meters, door, and recommendation always stay plain and accurate), user habits, past dislike reasons, or to export a Markdown Decision Log (`format: "markdown"`).
 - When the user describes a color look they want for HAC, call `look` to save and apply it.
 - When the user wants to toggle HAC on/off or change tone/text density, call `settings`.
-- Respect each answer's provenance: `user` (they chose), `agent` (they pressed "Decide for me"), `parked` (proceed with default and treat as provisional), `typed` (their own words), or `dismissed` (do not re-ask unless they bring it up).
+- Respect each answer's provenance: `user` (they chose; "accepted as shown" means they kept the value the control started on, so do not read a preference into it), `agent` (they pressed "Decide for me"), `parked` (proceed with default and treat as provisional), `typed` (their own words), or `dismissed` (do not re-ask unless they bring it up).

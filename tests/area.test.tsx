@@ -42,7 +42,7 @@ test('the map on the desktop is pressed or dragged anywhere, and its point follo
   await ui.pointer({ type: 'down', ...at(90, 30), button: 'left', in: IN })
   await ui.pointer({ type: 'up', ...at(90, 30), in: IN })
   await ui.press({ key: 'choose' })
-  expect((await call).result).toContain('Speed 90, Polish 30')
+  expect((await call).result).toContain('"Speed" 90, "Polish" 30')
   expect(record(w)[0]).toMatchObject({ value: { x: 90, y: 30 } })
   await ui.unmount()
 })
