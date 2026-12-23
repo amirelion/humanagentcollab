@@ -90,16 +90,16 @@ test('a long icon name is kept whole', async () => {
 })
 
 test('a label never runs under the check mark of a picked card, and the pick badge has room', async () => {
-  const { source } = head({ label: 'The one you picked', icon: 'check' }, { ...PLAIN, isSelected: true, pick: 100 })
+  const { source } = head({ label: 'The one you picked', icon: 'check' }, { ...PLAIN, isSelected: true, isPick: true })
   const lines = [...source.matchAll(/<text x="52"[^>]*>([^<]*)</g)].map(m => m[1]!)
 
   expect(lines).toEqual(['The one you', 'picked'])
-  expect(source).toMatch(/<rect x="12" y="\d+" width="112" height="18"/)
+  expect(source).toMatch(/<rect x="12" y="\d+" width="88" height="18"/)
 })
 
 test('the tile keeps clear of the badges and sits in the middle of a card without any', async () => {
   for (const label of ['Short', 'A label on two lines']) {
-    const badged = head({ label, icon: 'send' }, { ...PLAIN, pick: 80 }).source
+    const badged = head({ label, icon: 'send' }, { ...PLAIN, isPick: true }).source
     const top = Number(/<rect x="13" y="([\d.]+)"/.exec(badged)![1])
     const badge = Number(/<rect x="12" y="([\d.]+)"/.exec(badged)![1])
     expect(badge - (top + 30)).toBeGreaterThanOrEqual(6)

@@ -13,7 +13,7 @@ export const READ_CASES: { name: string; decision: object; reads: Record<string,
   {
     name: 'a ranking by label, the ones left out last',
     decision: { kind: 'rank', items: PRIORITIES, recommendation: { value: ['safety'], confidence: 80 }, default: ['i2', 'i1', 'i3'] },
-    reads: { recommendation: { value: ['i3', 'i1', 'i2'], confidence: 80 }, default: ['i2', 'i1', 'i3'] },
+    reads: { recommendation: { value: ['i3', 'i1', 'i2'], confidence: 'high' }, default: ['i2', 'i1', 'i3'] },
   },
   {
     name: 'a ranking that names something else is no pick',
@@ -23,7 +23,7 @@ export const READ_CASES: { name: string; decision: object; reads: Record<string,
   {
     name: 'a split that adds up',
     decision: { kind: 'allocate', items: TWO, recommendation: { value: { A: 70, i2: 30 }, confidence: 60 } },
-    reads: { recommendation: { value: { i1: 70, i2: 30 }, confidence: 60 }, total: 100, step: 5, unit: '%' },
+    reads: { recommendation: { value: { i1: 70, i2: 30 }, confidence: 'medium' }, total: 100, step: 5, unit: '%' },
   },
   {
     name: 'a split that misses the total is no pick',
@@ -41,7 +41,32 @@ export const READ_CASES: { name: string; decision: object; reads: Record<string,
   {
     name: 'a pick outside the range lands on its nearest step',
     decision: { kind: 'slider', min: 0, max: 10, step: 2, recommendation: { value: 99, confidence: 140 }, default: 3.2 },
-    reads: { recommendation: { value: 10, confidence: 100 }, default: 4 },
+    reads: { recommendation: { value: 10, confidence: 'high' }, default: 4 },
+  },
+  {
+    name: 'a confidence in words',
+    decision: { options: TWO, recommendation: { value: 'A', confidence: 'Low' } },
+    reads: { recommendation: { value: 'o1', confidence: 'low' } },
+  },
+  {
+    name: 'a confidence as a number becomes a word',
+    decision: { options: TWO, recommendation: { value: 'A', confidence: 49 } },
+    reads: { recommendation: { value: 'o1', confidence: 'low' } },
+  },
+  {
+    name: 'a confidence as a share becomes a word',
+    decision: { options: TWO, recommendation: { value: 'A', confidence: 0.8 } },
+    reads: { recommendation: { value: 'o1', confidence: 'high' } },
+  },
+  {
+    name: 'a pick without a confidence has none',
+    decision: { options: TWO, recommendation: { value: 'A' } },
+    reads: { recommendation: { value: 'o1' } },
+  },
+  {
+    name: 'a confidence that says nothing known is left out',
+    decision: { options: TWO, recommendation: { value: 'A', confidence: 'quite sure' } },
+    reads: { recommendation: { value: 'o1' } },
   },
   { name: 'an unknown kind with options is cards', decision: { kind: 'wheel', options: TWO }, reads: { kind: 'cards' } },
 ]

@@ -5,12 +5,14 @@ import {
   quoted,
   addEntries,
   changeEntry,
+  confidenceOf,
   entryLine,
   hintFor,
   isAnswered,
   meterColor,
   NO_PATTERNS,
   normalize,
+  pickLine,
   reworkText,
   shownLine,
   summarize,
@@ -85,7 +87,7 @@ test('duplicate option and decision ids become unique', () => {
   expect(new Set(request.decisions[0]!.options!.map(o => o.id)).size).toBe(2)
 })
 
-test('meters are clamped to 1..5 and confidence to 0..100', () => {
+test('meters are clamped to 1..5 and confidence is told in a word', () => {
   const request = ok(
     ask([
       {
@@ -98,7 +100,24 @@ test('meters are clamped to 1..5 and confidence to 0..100', () => {
   const d = request.decisions[0]!
 
   expect(d.options![0]!.meters).toEqual({ effort: 5, risk: 1 })
-  expect(d.recommendation).toMatchObject({ value: 'o2', confidence: 100 })
+  expect(d.recommendation).toMatchObject({ value: 'o2', confidence: 'high' })
+})
+
+test('a confidence on record as a number reads as a word, and an unknown one as none', () => {
+  expect([0, 49, 50, 79, 80, 100].map(confidenceOf)).toEqual(['low', 'low', 'medium', 'medium', 'high', 'high'])
+  expect([undefined, null, '', 'sure', {}, NaN].map(confidenceOf)).toEqual(Array(6).fill(undefined))
+})
+
+test("the line by the star gives Claude's confidence in a word, and never one Claude did not give", () => {
+  const line = (recommendation: object, value?: string, isShort = false): string =>
+    pickLine(ok(ask([{ prompt: 'Pick', options: two, recommendation: { value: 'Substack', ...recommendation } }])).decisions[0]!, "Claude's", value, isShort)
+
+  expect(line({ confidence: 'medium', reason: 'Easy.' }, 'X')).toBe("Claude's pick: X · medium confidence · Easy.")
+  expect(line({ confidence: 'medium', reason: 'Easy.' }, 'X', true)).toBe("Claude's pick: X · medium confidence")
+  expect(line({ confidence: 'medium', reason: 'Easy.' })).toBe('Medium confidence · Easy.')
+  expect(line({ reason: 'Easy.' }, 'X')).toBe("Claude's pick: X · Easy.")
+  expect(line({ reason: 'Easy.' })).toBe('Easy.')
+  expect(line({})).toBe("Claude's pick")
 })
 
 test('a recommendation naming no option is dropped', () => {

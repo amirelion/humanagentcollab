@@ -50,7 +50,7 @@ export const DECIDE_SCHEMA: Record<string, unknown> = {
           recommendation: {
             type: 'object',
             description: 'Your pick: `value` as the control gives it (an option label or id; a list for multi; a number; {x, y}; {itemId: true|false} for switches; a list of item ids or exact labels, first to last, for rank (one that fits no item drops the pick); {itemId: number} adding up to `total` for allocate, or it is dropped).',
-            properties: { value: {}, confidence: { type: 'number', description: '0 to 100.' }, reason: { type: 'string', description: 'One line.' } },
+            properties: { value: {}, confidence: { type: 'string', enum: ['low', 'medium', 'high'], description: 'How sure you are of this pick. Leave it out when you cannot tell.' }, reason: { type: 'string', description: 'One line.' } },
           },
           default: { description: 'What you will go on with if the person parks this decision. Same form as recommendation.value.' },
           replaces: { type: 'string', description: 'The record id (e12) of an earlier decision this one reopens.' },

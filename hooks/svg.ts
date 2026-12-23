@@ -84,8 +84,8 @@ export type HeadLook = {
   isSelected: boolean
   /** Another option of this decision is selected: this one steps back. */
   isFaded: boolean
-  /** Claude's confidence, when this option is its pick. */
-  pick?: number
+  /** This option is Claude's pick. */
+  isPick?: boolean
   isRisky: boolean
   /** This is the way the person usually goes. */
   isUsual: boolean
@@ -128,9 +128,9 @@ export function head(
   let x = 12
   const middle = 16 + (lines.length * 17) / 2
   const y = Math.ceil(middle + 21.5)
-  if (look.pick !== undefined) {
-    badges.push(pill(x, y, 112, colors.pick, `Claude's pick ${look.pick}%`))
-    x += 118
+  if (look.isPick === true) {
+    badges.push(pill(x, y, 88, colors.pick, "Claude's pick"))
+    x += 94
   }
   if (look.isRisky) {
     badges.push(pill(x, y, 46, colors.risk, '! Risky'))

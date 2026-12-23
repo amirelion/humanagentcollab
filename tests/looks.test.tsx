@@ -6,7 +6,7 @@ import { head } from '../hooks/svg'
 import { LOOK, PANE, START, ask, questionPane, world } from './kit'
 
 const PANEL = { ...PANE, surface: 'desktop' } as const
-const STATE = { accent: '#1D9E75', isSelected: false, isFaded: false, isRisky: true, isUsual: false, pick: 80 }
+const STATE = { accent: '#1D9E75', isSelected: false, isFaded: false, isRisky: true, isUsual: false, isPick: true }
 const OCEAN = { card: '#0B2A3A', ink: '#E6F4F1', border: '#14506B', palette: ['#2EC4B6', '#FF9F1C'], pick: '#3A86FF', risk: '#FF006E', usual: '#FFBE0B' }
 
 type Stored = { look: string; themes: Record<string, { pick: string; card?: string; palette: string[] }> }

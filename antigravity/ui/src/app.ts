@@ -3,7 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps/app-with-deps'
-import { initialValue, isAnswered, leftOf, missingText, partsOf, rebalance, shapeOf, shownValue, snap } from '../../../hooks/model'
+import { initialValue, isAnswered, leftOf, missingText, partsOf, pickLine, rebalance, shapeOf, shownValue, snap } from '../../../hooks/model'
 import { byText, isGuarded } from '../../server/guard'
 import { ICONS, iconFor } from '../../server/icons'
 import type {
@@ -234,8 +234,7 @@ function renderCardsControl(d: Decision, look: Look, readonly: boolean): string 
 
       const badges: string[] = []
       if (isPick) {
-        const conf = d.recommendation?.confidence !== undefined ? ` ${d.recommendation.confidence}%` : ''
-        badges.push(`<span class="hac-pill-badge" style="background:${look.pick};color:#fff">Agent's pick${conf}</span>`)
+        badges.push(`<span class="hac-pill-badge" style="background:${look.pick};color:#fff">Agent's pick</span>`)
       }
       if (o.risky) {
         badges.push(`<span class="hac-pill-badge" style="background:${look.risk};color:#fff">! Risky</span>`)
@@ -538,8 +537,8 @@ function renderDecisionBlock(d: Decision, look: Look, readonly: boolean): string
   const recLine = d.recommendation
     ? `<div class="hac-rec-line"><span style="color:${look.pick}">★</span> ${
         sh !== 'options' && sh !== 'items'
-          ? `Agent's pick: ${esc(formatVal(d, d.recommendation.value))} · ${d.recommendation.confidence}% sure${d.recommendation.reason ? ` · ${esc(d.recommendation.reason)}` : ''}`
-          : esc(d.recommendation.reason ?? `Agent's pick (${d.recommendation.confidence}% sure)`)
+          ? esc(pickLine(d, "Agent's", formatVal(d, d.recommendation.value)))
+          : esc(pickLine(d, "Agent's", undefined))
       }</div>`
     : ''
 
@@ -811,7 +810,7 @@ function renderClear(all: Entry[]): string {
 function renderLookPreview(l: Look): string {
   const isColorful = !l.card
   const sampleOpts: { label: string; icon: string; summary: string; badge?: string; badgeBg?: string; effort: Level; risk: Level; idx: number }[] = [
-    { label: 'Five loyal customers', icon: 'heart', summary: 'Small, friendly, quick to learn from', badge: "Agent's pick 85%", badgeBg: l.pick, effort: 2, risk: 1, idx: 0 },
+    { label: 'Five loyal customers', icon: 'heart', summary: 'Small, friendly, quick to learn from', badge: "Agent's pick", badgeBg: l.pick, effort: 2, risk: 1, idx: 0 },
     { label: 'One large account', icon: 'building', summary: 'Big signal, big expectations', badge: '! Risky', badgeBg: l.risk, effort: 4, risk: 4, idx: 1 },
   ]
   return `
