@@ -11,7 +11,7 @@
     "build": "bun run build:ui && bun run build:server"
   },
   "dependencies": {
-    "@modelcontextprotocol/ext-apps": "^2.2.0",
-    "@modelcontextprotocol/sdk": "^1.32.0"
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@modelcontextprotocol/sdk": "1.32.3"
   }
 }

@@ -61,3 +61,28 @@ jobs:
           node-version: 22
       # Tests the bundled server, the file people install, so nothing needs installing.
       - run: node --test antigravity/tests/server.test.mjs
+
+  # People install the committed bundle.mjs and app.html, so both must come from
+  # the source beside them. The versions are pinned, as others build other files.
+  antigravity-build:
+    name: antigravity build is up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g bun@1.3.11
+      - run: bun install --frozen-lockfile
+        working-directory: antigravity
+      - run: bun run build
+        working-directory: antigravity
+      - name: Compare with the committed files
+        run: |
+          if ! git diff --exit-code --stat -- antigravity; then
+            echo "::error::antigravity/server/bundle.mjs or ui/app.html was not built from its source. Run 'bun install && bun run build' in antigravity/ with Bun 1.3.11 and commit the result."
+            exit 1
+          fi

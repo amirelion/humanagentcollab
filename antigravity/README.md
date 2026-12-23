@@ -2,7 +2,7 @@
 
 A standalone **MCP App** ([SEP-1865](https://github.com/modelcontextprotocol/ext-apps)) port of HumanAgentCollab for **Google Antigravity** (and compatible MCP Apps hosts).
 
-This folder is completely separate from the Claude Code mod at the root of the repository.
+This folder installs on its own, separately from the Claude Code mod at the root of the repository. The code that reads a question, puts an answer in words and counts habits is the mod's own (`hooks/model.ts`), and is built into the files here.
 
 ## What is included
 
@@ -43,7 +43,7 @@ Everything is in `${PLUGIN_DATA}/hac-store.json`. The record holds 300 decisions
 
 ## Rebuild from source (for contributors)
 
-Requires [Bun](https://bun.sh):
+Work in a clone of the whole repository, as the source here uses `hooks/model.ts`. After a change to either, rebuild and commit `server/bundle.mjs` and `ui/app.html`: a check on each pull request fails when they don't match their source. Requires [Bun](https://bun.sh) 1.3.11, as another version can build different files:
 
 ```bash
 cd antigravity
@@ -51,7 +51,7 @@ bun install
 bun run build
 ```
 
-Then run the tests, which use the built server (Node.js 18+):
+Then run the tests, which use the built server (Node.js 22.18+). They share their cases with the mod's tests, in `tests/cases.ts`:
 
 ```bash
 npm test

@@ -31,6 +31,7 @@ import {
   reworkText,
   setRemovedIn,
   SETTINGS_SCHEMA,
+  standing,
   summarize,
   SWATCHES,
   tally,
@@ -96,7 +97,7 @@ function statePayload(data: StoreData, mode: 'decide' | 'panel', initialTab?: st
     builtInLooks: BUILT_IN,
     swatches: SWATCHES,
     dislikeReasons: DISLIKE_REASONS,
-    entries: data.entries,
+    entries: standing(data.entries),
     patterns: data.patterns,
   }
 }
@@ -343,7 +344,7 @@ function runTool(name: string, args: Record<string, unknown>): CallToolResult {
 
   if (name === 'decisions') {
     const data = store.read()
-    let live = data.entries.filter(e => e.status !== 'removed')
+    let live = standing(data.entries).filter(e => e.status !== 'removed')
     const projectFilter = typeof args.project === 'string' && args.project.trim() !== '' ? cleanProject(args.project) : undefined
     if (projectFilter) live = live.filter(e => (e.project || 'default') === projectFilter)
 

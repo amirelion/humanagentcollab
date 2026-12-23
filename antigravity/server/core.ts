@@ -1,59 +1,28 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import {
+  hintFor,
+  NO_PATTERNS,
+  normalize as readRequest,
+  PALETTE,
+  quoted,
+  standing as standingOf,
+  tally as countIn,
+  usualSpot,
+  valueText as inWords,
+} from '../../hooks/model'
+import type { Decision, Door, Json, Level, Option, Patterns } from '../../types'
 import { byText } from './guard'
 import { ICON_NAMES } from './icons'
 
-export type Json = string | number | boolean | null | Json[] | { [k: string]: Json }
-export type Level = 1 | 2 | 3 | 4 | 5
-export type Door = 'one-way' | 'two-way'
+// Reading a question, putting an answer in words and counting habits are the
+// mod's own code: the build puts it in the bundle, so both versions keep one
+// set of rules. Here is only what differs: projects, the file, and "agent"
+// where the mod says "claude".
+export type { Decision, Door, Json, Level, Option, Patterns }
+export { hintFor, NO_PATTERNS, quoted, usualSpot }
+
 export type By = 'user' | 'agent' | 'parked' | 'typed' | 'dismissed'
-export type Shape = 'options' | 'items' | 'range' | 'point' | 'order' | 'allocation'
-
-export interface Option {
-  id: string
-  label: string
-  icon?: string
-  color?: string
-  summary?: string
-  detail?: string
-  meters?: { effort?: Level; cost?: Level; risk?: Level }
-  risky?: boolean
-}
-
-export interface SwitchItem {
-  id: string
-  label: string
-  detail?: string
-}
-
-export interface Recommendation {
-  value: Json
-  confidence: number
-  reason?: string
-}
-
-export interface Decision {
-  id: string
-  kind: string
-  prompt: string
-  detail?: string
-  door: Door
-  recommendation?: Recommendation
-  default?: Json
-  replaces?: string
-  options?: Option[]
-  multi?: boolean
-  items?: SwitchItem[]
-  min?: number
-  max?: number
-  step?: number
-  total?: number
-  unit?: string
-  minLabel?: string
-  maxLabel?: string
-  xLabel?: string
-  yLabel?: string
-}
 
 export interface Request {
   reqId: string
@@ -108,17 +77,6 @@ export interface Entry {
   feedback?: EntryFeedback
 }
 
-export interface Patterns {
-  asked: number
-  picks: number
-  followedPick: number
-  effortSeen: number
-  lowerEffort: number
-  riskSeen: number
-  lowerRisk: number
-  sliders: Record<string, { n: number; mean: number }>
-}
-
 export interface Look {
   card?: string
   ink?: string
@@ -146,18 +104,6 @@ export interface StoreData {
   entries: Entry[]
   patterns: Patterns
 }
-
-export const SHAPES: Readonly<Record<string, Shape>> = {
-  cards: 'options',
-  switches: 'items',
-  slider: 'range',
-  dial: 'range',
-  map2x2: 'point',
-  rank: 'order',
-  allocate: 'allocation',
-}
-
-export const PALETTE = ['#1D9E75', '#7F77DD', '#D85A30', '#378ADD', '#D4537E', '#BA7517']
 
 export const BUILT_IN: Record<'light' | 'dark' | 'colorful', Look> = {
   light: {
@@ -200,17 +146,6 @@ export const DISLIKE_REASONS = [
   'tone off',
 ]
 
-export const NO_PATTERNS: Patterns = {
-  asked: 0,
-  picks: 0,
-  followedPick: 0,
-  effortSeen: 0,
-  lowerEffort: 0,
-  riskSeen: 0,
-  lowerRisk: 0,
-  sliders: {},
-}
-
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   text: 'standard',
@@ -223,8 +158,6 @@ export const DEFAULT_SETTINGS: Settings = {
 const MAX_ENTRIES = 300
 const KEEP_NEWEST = 20
 const FULL_ENTRIES = 100
-const MAX_DECISIONS = 12
-const MAX_OPTIONS = 12
 const MAX_THEMES = 12
 
 type Loose = Record<string, unknown>
@@ -233,17 +166,10 @@ const text = (v: unknown, max: number): string | undefined => {
   const s = typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : ''
   return s === '' ? undefined : s.slice(0, max)
 }
-const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
-const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
-
 export function cleanProject(raw: unknown): string {
   const s = text(raw, 64)
   if (!s) return 'default'
   return s.replace(/[^\p{L}\p{N} ._-]/gu, '-').trim() || 'default'
-}
-
-export function shapeOf(d: Decision): Shape {
-  return SHAPES[d.kind] ?? 'options'
 }
 
 export function isBuiltInLook(name: string): name is 'light' | 'dark' | 'colorful' {
@@ -271,335 +197,20 @@ export function lookFor(settings: Pick<Settings, 'look' | 'themes'>): Look {
   return BUILT_IN.colorful
 }
 
-export function snap(d: Decision, n: number): number {
-  const min = d.min ?? 0
-  const max = d.max ?? 100
-  const step = d.step ?? 1
-  const stepped = min + Math.round((clamp(n, min, max) - min) / step) * step
-  return Number(clamp(stepped, min, max).toFixed(6))
-}
-
-function freshId(supplied: unknown, prefix: string, index: number, taken: Set<string>): string {
-  const wanted = typeof supplied === 'string' && /^[\w-]{1,40}$/.test(supplied) ? supplied : ''
-  let id = wanted || `${prefix}${index + 1}`
-  for (let n = 2; taken.has(id); n++) id = `${wanted || `${prefix}${index + 1}`}-${n}`
-  taken.add(id)
-  return id
-}
-
-function level(v: unknown): Level | undefined {
-  const n = num(v)
-  return n === undefined ? undefined : (clamp(Math.round(n), 1, 5) as Level)
-}
-
-function parseOption(raw: unknown, index: number, taken: Set<string>): Option | string {
-  const from = typeof raw === 'string' ? { label: raw } : raw
-  if (!isObject(from)) return 'must be an object with a label'
-  const label = text(from.label, 80)
-  if (label === undefined) return 'needs a label'
-
-  const out: Option = { id: freshId(from.id, 'o', index, taken), label }
-  const icon = text(from.icon, 32)
-  const color = text(from.color, 9)
-  const summary = text(from.summary, 200)
-  const detail = text(from.detail, 2000)
-  if (icon !== undefined) out.icon = icon
-  if (color !== undefined && /^#[0-9a-fA-F]{6}$/.test(color)) out.color = color
-  if (summary !== undefined) out.summary = summary
-  if (detail !== undefined) out.detail = detail
-  if (from.risky === true) out.risky = true
-
-  if (isObject(from.meters)) {
-    const meters: NonNullable<Option['meters']> = {}
-    for (const key of ['effort', 'cost', 'risk'] as const) {
-      const value = level(from.meters[key])
-      if (value !== undefined) meters[key] = value
-    }
-    if (Object.keys(meters).length > 0) out.meters = meters
-  }
-
-  return out
-}
-
-function parseItems(rawItems: unknown[], kindName: string, minCount: number): SwitchItem[] | string {
-  if (rawItems.length < minCount) return `.items needs at least ${minCount} items for ${kindName}`
-  if (rawItems.length > MAX_OPTIONS) return `.items has more than ${MAX_OPTIONS} items`
-  const ids = new Set<string>()
-  const out: SwitchItem[] = []
-  for (const [i, item] of rawItems.entries()) {
-    const from = typeof item === 'string' ? { label: item } : item
-    const label = isObject(from) ? text(from.label, 80) : undefined
-    if (!isObject(from) || label === undefined) return `.items[${i}] needs a label`
-    const itemDetail = text(from.detail, 500)
-    out.push({
-      id: freshId(from.id, 'i', i, ids),
-      label,
-      ...(itemDetail === undefined ? {} : { detail: itemDetail }),
-    })
-  }
-  return out
-}
-
-function coerce(d: Decision, raw: unknown): Json | undefined {
-  switch (shapeOf(d)) {
-    case 'options': {
-      const find = (v: unknown): string | undefined => {
-        const wanted = text(v, 80)?.toLowerCase()
-        return (
-          d.options?.find(o => o.id === v)?.id ??
-          d.options?.find(o => o.label.toLowerCase() === wanted)?.id
-        )
-      }
-      if (d.multi === true) {
-        const ids = (Array.isArray(raw) ? raw : [raw]).map(find).filter((id): id is string => id !== undefined)
-        return ids.length > 0 ? [...new Set(ids)] : undefined
-      }
-      return find(Array.isArray(raw) ? raw[0] : raw)
-    }
-    case 'items': {
-      if (!isObject(raw)) return undefined
-      const out: Record<string, boolean> = {}
-      for (const item of d.items ?? []) {
-        const v = raw[item.id] ?? raw[item.label]
-        if (typeof v === 'boolean') out[item.id] = v
-      }
-      return Object.keys(out).length > 0 ? out : undefined
-    }
-    case 'order': {
-      if (!Array.isArray(raw) || !d.items) return undefined
-      const find = (v: unknown): string | undefined => {
-        const wanted = text(v, 80)?.toLowerCase()
-        return (
-          d.items?.find(i => i.id === v)?.id ??
-          d.items?.find(i => i.label.toLowerCase() === wanted)?.id
-        )
-      }
-      const picked = raw.map(find).filter((id): id is string => id !== undefined)
-      const unique = [...new Set(picked)]
-      for (const item of d.items) {
-        if (!unique.includes(item.id)) unique.push(item.id)
-      }
-      return unique.length > 0 ? unique : undefined
-    }
-    case 'allocation': {
-      if (!isObject(raw) || !d.items) return undefined
-      const out: Record<string, number> = {}
-      let found = 0
-      const total = d.total ?? 100
-      for (const item of d.items) {
-        const v = num(raw[item.id] ?? raw[item.label])
-        if (v !== undefined) {
-          out[item.id] = clamp(v, 0, total)
-          found++
-        } else {
-          out[item.id] = 0
-        }
-      }
-      return found > 0 ? out : undefined
-    }
-    case 'range': {
-      const n = num(raw)
-      return n === undefined ? undefined : snap(d, n)
-    }
-    case 'point': {
-      if (!isObject(raw)) return undefined
-      const x = num(raw.x)
-      const y = num(raw.y)
-      return x === undefined || y === undefined ? undefined : { x: snap(d, x), y: snap(d, y) }
-    }
-  }
-}
-
-function parseDecision(raw: unknown, index: number, taken: Set<string>): Decision | string {
-  if (!isObject(raw)) return 'must be an object'
-  const prompt = text(raw.prompt, 300)
-  if (prompt === undefined) return '.prompt is required'
-
-  const asked = text(raw.kind, 40)
-  const hasOptions = Array.isArray(raw.options) && raw.options.length > 0
-  const hasItems = Array.isArray(raw.items) && raw.items.length > 0
-  const hasRange = num(raw.min) !== undefined || num(raw.max) !== undefined
-  const kind =
-    asked !== undefined && SHAPES[asked] !== undefined
-      ? asked
-      : hasOptions
-        ? 'cards'
-        : asked !== undefined
-          ? undefined
-          : hasItems
-            ? 'switches'
-            : hasRange
-              ? 'slider'
-              : undefined
-  if (kind === undefined) {
-    return `.kind ${asked === undefined ? 'is missing' : `"${asked}" is unknown`}; use one of: ${Object.keys(SHAPES).join(', ')}`
-  }
-
-  // Guessing "two-way" for a door left out would drop the guard with nobody told.
-  if (raw.door !== 'one-way' && raw.door !== 'two-way') {
-    return '.door is required: "one-way" when it is hard to undo, "two-way" when it is easy to change later'
-  }
-
-  const d: Decision = {
-    id: freshId(raw.id, 'd', index, taken),
-    kind,
-    prompt,
-    door: raw.door,
-  }
-  const detail = text(raw.detail, 2000)
-  const replaces = text(raw.replaces, 40)
-  if (detail !== undefined) d.detail = detail
-  if (replaces !== undefined) d.replaces = replaces
-
-  switch (SHAPES[kind]) {
-    case 'options': {
-      if (!hasOptions) return '.options is required for cards'
-      const list = raw.options as unknown[]
-      if (list.length < 2) return '.options needs at least 2 options'
-      if (list.length > MAX_OPTIONS) return `.options has more than ${MAX_OPTIONS} options`
-      const ids = new Set<string>()
-      d.options = []
-      for (const [i, item] of list.entries()) {
-        const made = parseOption(item, i, ids)
-        if (typeof made === 'string') return `.options[${i}] ${made}`
-        d.options.push(made)
-      }
-      if (raw.multi === true) d.multi = true
-      break
-    }
-    case 'items': {
-      if (!hasItems) return '.items is required for switches'
-      const parsed = parseItems(raw.items as unknown[], 'switches', 1)
-      if (typeof parsed === 'string') return parsed
-      d.items = parsed
-      break
-    }
-    case 'order': {
-      if (!hasItems) return '.items is required for rank'
-      const parsed = parseItems(raw.items as unknown[], 'rank', 2)
-      if (typeof parsed === 'string') return parsed
-      d.items = parsed
-      break
-    }
-    case 'allocation': {
-      if (!hasItems) return '.items is required for allocate'
-      const parsed = parseItems(raw.items as unknown[], 'allocate', 2)
-      if (typeof parsed === 'string') return parsed
-      d.items = parsed
-      d.total = num(raw.total) ?? 100
-      if (d.total <= 0) d.total = 100
-      const step = num(raw.step)
-      d.step = step !== undefined && step > 0 && step <= d.total ? step : d.total === 100 ? 5 : Math.max(1, Math.round(d.total / 20))
-      d.unit = text(raw.unit, 16) ?? '%'
-      break
-    }
-    case 'range':
-    case 'point': {
-      d.min = num(raw.min) ?? 0
-      d.max = num(raw.max) ?? 100
-      if (d.min >= d.max) return '.min must be below .max'
-      const step = num(raw.step)
-      const fallback = SHAPES[kind] === 'point' ? (d.max - d.min) / 100 : (d.max - d.min) / 10
-      d.step = step !== undefined && step > 0 && step <= d.max - d.min ? step : fallback
-      for (const key of ['unit', 'minLabel', 'maxLabel', 'xLabel', 'yLabel'] as const) {
-        const value = text(raw[key], 40)
-        if (value !== undefined) d[key] = value
-      }
-      break
-    }
-  }
-
-  if (isObject(raw.recommendation)) {
-    const value = coerce(d, raw.recommendation.value)
-    if (value !== undefined) {
-      const reason = text(raw.recommendation.reason, 300)
-      d.recommendation = {
-        value,
-        confidence: clamp(Math.round(num(raw.recommendation.confidence) ?? 50), 0, 100),
-        ...(reason === undefined ? {} : { reason }),
-      }
-    }
-  }
-  const fallback = coerce(d, raw.default)
-  if (fallback !== undefined) d.default = fallback
-
-  return d
-}
-
 export function normalize(input: unknown, now: number, reqId: string, defaultProject = 'default'): { request: Request } | { error: string } {
-  if (!isObject(input)) return { error: 'Input must be an object with `decisions`.' }
-  if (!Array.isArray(input.decisions) || input.decisions.length === 0) {
-    return { error: '`decisions` must be a non-empty array.' }
-  }
-  if (input.decisions.length > MAX_DECISIONS) {
-    return { error: `\`decisions\` has more than ${MAX_DECISIONS} items; ask in smaller groups.` }
-  }
-  const taken = new Set<string>()
-  const decisions: Decision[] = []
-  for (const [i, raw] of input.decisions.entries()) {
-    const made = parseDecision(raw, i, taken)
-    if (typeof made === 'string') return { error: `decisions[${i}]${made.startsWith('.') ? '' : ' '}${made}` }
-    decisions.push(made)
-  }
-  const context = text(input.context, 600)
-  const project = input.project !== undefined ? cleanProject(input.project) : cleanProject(defaultProject)
-  return {
-    request: {
-      reqId,
-      title: text(input.title, 80) ?? decisions[0]!.prompt.slice(0, 80),
-      ...(context === undefined ? {} : { context }),
-      project,
-      decisions,
-      startedAt: now,
-    },
-  }
-}
+  // Only the mod's own code may say that a question came from Claude's built-in box, which needs no door.
+  const asked = isObject(input) ? { ...input, via: 'hac' } : input
+  const got = readRequest(asked, now, reqId)
+  if ('error' in got) return got
+  const { via: _via, agentId: _agentId, ...request } = got.request
+  const named = isObject(input) ? input.project : undefined
 
-export function quoted(str: string, max = 300): string {
-  const flat = str.replace(/\s+/g, ' ').trim()
-  return JSON.stringify(flat.length > max ? `${flat.slice(0, max - 1)}…` : flat)
+  return { request: { ...request, project: cleanProject(named ?? defaultProject) } }
 }
 
 /** A value in words for the agent; every label is in quotes unless `name` says otherwise. */
-export function valueText(d: Decision, v: Json | undefined, name: (label: string) => string = quoted): string {
-  if (v === undefined || v === null) return 'nothing'
-  // Too short to quote, but a line break in it would still start a new line.
-  const unit = (d.unit ?? '').replace(/\s+/g, ' ')
-  switch (shapeOf(d)) {
-    case 'options': {
-      const option = (id: Json): string => quoted(d.options?.find(o => o.id === id)?.label ?? String(id))
-      return Array.isArray(v) ? v.map(option).join(', ') || 'nothing' : option(v)
-    }
-    case 'items': {
-      if (!isObject(v)) return quoted(String(v))
-      return (d.items ?? []).map(i => `${name(i.label)}: ${v[i.id] === true ? 'yes' : 'no'}`).join('; ')
-    }
-    case 'order': {
-      if (!Array.isArray(v)) return quoted(String(v))
-      return v
-        .map((id, idx) => `#${idx + 1} ${name(d.items?.find(i => i.id === id)?.label ?? String(id))}`)
-        .join(' → ')
-    }
-    case 'allocation': {
-      if (!isObject(v)) return quoted(String(v))
-      return (d.items ?? [])
-        .map(i => `${name(i.label)}: ${v[i.id] ?? 0}${unit || '%'}`)
-        .join('; ')
-    }
-    case 'range': {
-      if (typeof v !== 'number') return quoted(String(v))
-      const ends =
-        d.minLabel !== undefined || d.maxLabel !== undefined
-          ? ` (from ${[d.min, d.minLabel && name(d.minLabel), 'to', d.max, d.maxLabel && name(d.maxLabel)].filter(part => part !== undefined).join(' ')})`
-          : ` (range ${d.min} to ${d.max})`
-      return `${v}${unit}${ends}`
-    }
-    case 'point': {
-      if (!isObject(v)) return quoted(String(v))
-      return `${name(d.xLabel ?? 'x')} ${String(v.x)}, ${name(d.yLabel ?? 'y')} ${String(v.y)} (each ${d.min} to ${d.max})`
-    }
-  }
-}
+export const valueText = (d: Decision, v: Json | undefined, name: (label: string) => string = quoted): string =>
+  inWords(d, v, quoted, name)
 
 // What the user just wrote goes to the agent whole: only the record's lines are cut.
 const whole = (text: string): string => quoted(text, Infinity)
@@ -629,74 +240,17 @@ export function summarize(request: Request, answers: Answer[]): string {
     .join('\n')
 }
 
-function lowest(d: Decision, meter: 'effort' | 'risk'): string | undefined {
-  const read = (d.options ?? []).flatMap(o => {
-    const value = o.meters?.[meter]
-    return value === undefined ? [] : [{ id: o.id, value }]
-  })
-  if (read.length < 2) return undefined
-  const min = Math.min(...read.map(r => r.value))
-  const at = read.filter(r => r.value === min)
-  return at.length === 1 ? at[0]!.id : undefined
-}
-
-const sliderKey = (d: Decision): string | undefined =>
-  d.minLabel !== undefined && d.maxLabel !== undefined
-    ? `${d.minLabel}|${d.maxLabel}`.toLowerCase()
-    : undefined
+type Counted = Parameters<typeof countIn>
 
 export function tally(p: Patterns, request: Request, answers: Answer[]): Patterns {
-  const out: Patterns = { ...p, sliders: { ...p.sliders } }
-  for (const d of request.decisions) {
-    const a = answers.find(x => x.id === d.id)
-    if (!a || a.asShown === true || (a.by !== 'user' && a.by !== 'agent')) continue
-    if (shapeOf(d) === 'options' && d.multi !== true) {
-      out.asked++
-      if (d.recommendation !== undefined) {
-        out.picks++
-        if (d.recommendation.value === a.value) out.followedPick++
-      }
-      const easy = lowest(d, 'effort')
-      const safe = lowest(d, 'risk')
-      if (easy !== undefined) {
-        out.effortSeen++
-        if (easy === a.value) out.lowerEffort++
-      }
-      if (safe !== undefined) {
-        out.riskSeen++
-        if (safe === a.value) out.lowerRisk++
-      }
-    }
-    const key = sliderKey(d)
-    if (shapeOf(d) === 'range' && key !== undefined && typeof a.value === 'number') {
-      const was = out.sliders[key] ?? { n: 0, mean: 0 }
-      const spot = (a.value - (d.min ?? 0)) / ((d.max ?? 100) - (d.min ?? 0))
-      out.sliders[key] = { n: was.n + 1, mean: (was.mean * was.n + spot) / (was.n + 1) }
-    }
-  }
-  return out
+  const said = answers.map(a => ({ ...a, by: a.by === 'agent' ? 'claude' : a.by }))
+
+  return countIn(p, request as unknown as Counted[1], said as Counted[2])
 }
 
-export function hintFor(p: Patterns, d: Decision): string | undefined {
-  if (p.asked < 8 || d.door === 'one-way' || shapeOf(d) !== 'options' || d.multi === true) return undefined
-  const pick = typeof d.recommendation?.value === 'string' ? d.recommendation.value : undefined
-  const leanings = [
-    { id: lowest(d, 'risk'), seen: p.riskSeen, held: p.lowerRisk },
-    { id: lowest(d, 'effort'), seen: p.effortSeen, held: p.lowerEffort },
-    { id: pick, seen: p.picks, held: p.followedPick },
-  ]
-    .filter(l => l.id !== undefined && l.seen >= 4 && l.held / l.seen >= 0.7)
-    .sort((a, b) => b.held / b.seen - a.held / a.seen)
-  const usual = leanings[0]?.id
-  return usual === pick ? undefined : usual
-}
-
-export function usualSpot(p: Patterns, d: Decision): number | undefined {
-  const key = sliderKey(d)
-  const seen = key === undefined ? undefined : p.sliders[key]
-  if (!seen || seen.n < 3 || shapeOf(d) !== 'range') return undefined
-  return snap(d, (d.min ?? 0) + seen.mean * ((d.max ?? 100) - (d.min ?? 0)))
-}
+/** Each entry as it stands now: a removed replacement counts for nothing, so what it replaced is open again. */
+export const standing = (list: Entry[]): Entry[] =>
+  standingOf(list as unknown as Parameters<typeof standingOf>[0]) as unknown as Entry[]
 
 function slim(e: Entry): Entry {
   if (!e.decision.options) return e
@@ -744,6 +298,8 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
     const a = answers.find(x => x.id === d.id)
     if (!a) continue
     const id = `e${next++}`
+    // One already replaced keeps its replacement, unless that was removed and it is open again.
+    const isReplaced = standing(out).some(e => e.id === d.replaces && e.status === 'superseded')
     const made: Entry = {
       id,
       at: now,
@@ -762,7 +318,7 @@ export function addEntries(list: Entry[], request: Request, answers: Answer[], n
     out = [
       made,
       ...out.map(e =>
-        e.id !== d.replaces || e.status === 'superseded'
+        e.id !== d.replaces || isReplaced
           ? e
           : e.status === 'removed'
             ? { ...e, wasStatus: 'superseded' as const, supersededBy: id }
@@ -1114,7 +670,7 @@ export const DECIDE_SCHEMA = {
           },
           recommendation: {
             type: 'object',
-            description: 'Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence 0–100, and one-line reason.',
+            description: 'Your pick: value matching the control (id/ids for cards, {id:bool} for switches, number for slider/dial, {x,y} for map2x2, [id,...] for rank, {id:number} for allocate), confidence 0–100, and one-line reason. A rank list naming something that is not an item, or allocate parts that miss the total, drops the pick.',
             properties: {
               value: {},
               confidence: { type: 'number' },
@@ -1127,7 +683,7 @@ export const DECIDE_SCHEMA = {
           multi: { type: 'boolean', description: 'For cards: allow picking multiple options.' },
           items: {
             type: 'array',
-            description: 'For switches (yes/no calls), rank (items to order), or allocate (buckets to split total across).',
+            description: 'For switches: the yes/no calls. For rank: the 2 to 12 things to put in order. For allocate: the 2 to 12 buckets that share the total.',
             items: {
               type: 'object',
               required: ['label'],
@@ -1136,7 +692,7 @@ export const DECIDE_SCHEMA = {
           },
           min: { type: 'number' },
           max: { type: 'number' },
-          step: { type: 'number' },
+          step: { type: 'number', description: 'How much one press changes. Left out: a tenth of a slider or dial; for allocate, 5 for a total of 100 and a round step that fits any other total, which can be a fraction, so give 1 for things that cannot be cut up.' },
           total: { type: 'number', description: 'For allocate: target total to split across items (default 100).' },
           unit: { type: 'string', description: 'Unit shown after number: %, h, $, weeks.' },
           minLabel: { type: 'string' },

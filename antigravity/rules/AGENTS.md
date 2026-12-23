@@ -30,8 +30,8 @@ For each option provide:
 - `slider` — "how much" along a numeric range (`min`, `max`, `step`, `unit`, `minLabel`, `maxLabel`).
 - `dial` — a single level on a gauge (autonomy, intensity, polish, aggressiveness).
 - `map2x2` — balancing two competing trade-offs (`xLabel`, `yLabel`, `min`, `max`).
-- `rank` — stack-ranking 2–8 priorities (`items`; drag-and-drop or up/down arrows).
-- `allocate` — splitting a total budget/percentage (`items`, `total` default 100, `step` default 5, `unit` default `%`) across buckets.
+- `rank` — stack-ranking 2–12 things (`items`; drag-and-drop or up/down arrows). A recommendation or default lists item ids or exact labels, first to last; one that names something else is dropped.
+- `allocate` — splitting a total budget/percentage across 2–12 buckets (`items`, `total` default 100, `unit` default `%`). `step` is 5 for a total of 100 and otherwise a round one that fits, which can be a fraction: give 1 for things that cannot be cut up. The parts of a recommendation or default must add up to `total`, or it is dropped.
 
 ## Respecting user preferences & recorded results
 - Check `decisions` when you want to see the active `text` density (`minimal` / `standard` / `full`), `tone` (`1` plain → `5` full comedy — tone touches title and prompt lines only; labels, summaries, meters, door, and recommendation always stay plain and accurate), user habits, past dislike reasons, or to export a Markdown Decision Log (`format: "markdown"`).

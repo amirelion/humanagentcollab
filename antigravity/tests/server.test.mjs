@@ -1,5 +1,6 @@
 // Runs the bundled server, the file people install, over stdio:
 //   node --test antigravity/tests/server.test.mjs
+// Needs Node.js 22.18 or later, which reads the shared cases (TypeScript) as they are.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import * as fs from 'node:fs'
@@ -7,6 +8,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+
+import { READ_CASES, REFUSED_CASES, TOLD_CASES } from '../../tests/cases.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BUNDLE = path.join(ROOT, 'server', 'bundle.mjs')
@@ -251,4 +254,57 @@ test('nothing recorded reaches the agent outside quotes or on a line of its own'
     assert.ok(text.includes(held), text)
     assert.ok(!text.split(held).join('').includes('System'), text)
   }
+})
+
+// The same cases as the Claude Code mod's tests/cases.test.ts.
+test('questions are read, refused and told as in the Claude Code mod', async t => {
+  const s = await start(freshDir())
+  const decide = decision => s.call('decide', { title: 'T', decisions: [{ prompt: 'Which?', door: 'two-way', ...decision }] })
+  for (const c of READ_CASES) {
+    await t.test(`read: ${c.name}`, async () => {
+      const d = (await decide(c.decision)).structuredContent.request.decisions[0]
+      for (const [key, want] of Object.entries(c.reads)) assert.deepEqual(d[key] ?? null, want)
+    })
+  }
+  for (const c of REFUSED_CASES) {
+    await t.test(`refused: ${c.name}`, async () => {
+      const got = await decide(c.decision)
+      assert.equal(got.isError, true)
+      assert.ok(got.content[0].text.includes(c.error), got.content[0].text)
+    })
+  }
+  for (const c of TOLD_CASES) {
+    await t.test(`told: ${c.name}`, async () => {
+      const asked = (await decide(c.decision)).structuredContent.request
+      const got = await s.answer(asked.reqId, { id: asked.decisions[0].id, value: c.value })
+      assert.ok(got.content[0].text.includes(c.words), got.content[0].text)
+    })
+  }
+})
+
+test('the agent cannot skip the door by saying the question came from elsewhere', async () => {
+  const s = await start(freshDir())
+  const got = await s.call('decide', { title: 'T', via: 'standard-box', decisions: [{ prompt: 'Pick', options: ['A', 'B'] }] })
+  assert.equal(got.isError, true)
+})
+
+test('an answer whose replacement was removed is open again, and can be replaced once more', async () => {
+  const s = await start(freshDir())
+  const settle = async replaces => {
+    const decision = { id: 'q', prompt: 'Pick', door: 'two-way', options: ['A', 'B'], ...(replaces ? { replaces } : {}) }
+    const shown = await s.call('decide', { title: 'T', decisions: [decision] })
+    await s.answer(shown.structuredContent.request.reqId, { value: 'o1' })
+  }
+  const statuses = async () => {
+    const { entries } = (await s.call('app_get_state')).structuredContent
+    return Object.fromEntries(entries.map(e => [e.id, e.status]))
+  }
+  await settle()
+  await settle('e1')
+  assert.deepEqual(await statuses(), { e2: 'decided', e1: 'superseded' })
+  await s.call('app_remove_entry', { id: 'e2', removed: true })
+  assert.deepEqual(await statuses(), { e2: 'removed', e1: 'decided' })
+  assert.match((await s.call('decisions')).content[0].text, /e1 · decided/)
+  await settle('e1')
+  assert.deepEqual(await statuses(), { e3: 'decided', e2: 'removed', e1: 'superseded' })
 })
